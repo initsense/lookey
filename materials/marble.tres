@@ -1,0 +1,8 @@
+[gd_resource type="StandardMaterial3D" format=3 uid="uid://beitoj017wqro"]
+
+[resource]
+resource_name = "marble"
+cull_mode = 2
+albedo_color = Color(0.74117655, 0.82352954, 1, 1)
+metallic = 0.077272445
+roughness = 0.16363636
