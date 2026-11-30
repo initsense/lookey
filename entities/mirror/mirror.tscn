@@ -64,6 +64,10 @@ size = Vector2(2.9, 2)
 resource_local_to_scene = true
 size = Vector3(2.9, 2, 0.1)
 
+[sub_resource type="BoxShape3D" id="BoxShape3D_frame"]
+resource_local_to_scene = true
+size = Vector3(3.25, 2.375, 0.375)
+
 [node name="Mirror" type="Node3D" unique_id=1528812690]
 editor_description = "A planar mirror that reflects the room, matches the player camera's resolution up close, lowers sharpness with distance, and applies reveal or dissolve effects based on its pigment color."
 script = ExtResource("1_mtvun")
@@ -247,7 +251,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6861395, 0.2751172)
 script = ExtResource("3_inter")
 
 [node name="Collider" type="StaticBody3D" parent="." unique_id=1428173920]
-editor_description = "Solid body matching the mirror's width and height. Sits on layer 12 (entity_collider) so the player bumps into the mirror and can grab it without mirror raycasts hitting the glass itself."
+editor_description = "Solid body matching the mirror's glass and 3D frame. Sits on layer 12 (entity_collider) with mask 2049 so the player bumps into the mirror and can grab and drop it without mirror raycasts hitting the glass or frame."
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6861395, 0.2751172)
 collision_layer = 2048
 collision_mask = 2049
@@ -256,8 +260,20 @@ collision_mask = 2049
 editor_description = "Thin box matching the mirror's glass size. Automatically resized whenever the mirror's Size changes."
 shape = SubResource("BoxShape3D_collider")
 
+[node name="FrameShape" type="CollisionShape3D" parent="Collider" unique_id=1428173922]
+editor_description = "Solid box matching the outer 3D mirror frame so the player and floor collide cleanly with the whole frame when walking into or dropping the mirror."
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.0013605, -0.0876172)
+shape = SubResource("BoxShape3D_frame")
+
 [node name="mirror" parent="." unique_id=1577862156 instance=ExtResource("4_o3v7i")]
+editor_description = "Visual 3D frame mesh of the mirror. Its imported static collider is disabled so the mirror's own Collider node on layer 12 handles solid collision and grabbing."
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 0, 0, 0)
+
+[node name="mirror_collision" parent="mirror" index="1"]
+collision_layer = 0
+collision_mask = 0
 
 [connection signal="screen_entered" from="MirrorNotifier" to="Interaction" method="_on_mirror_notifier_screen_entered"]
 [connection signal="screen_exited" from="MirrorNotifier" to="Interaction" method="_on_mirror_notifier_screen_exited"]
+
+[editable path="mirror"]

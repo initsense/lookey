@@ -218,6 +218,7 @@ func _ready() -> void:
 		_make_runtime_resources_unique()
 	elif _reflected_quad != null:
 		_reflected_quad.visible = false
+	_configure_mirror_colliders()
 	_sync_collider_size()
 	_collect_reflected_views()
 
@@ -1416,13 +1417,45 @@ func _apply_shader_parameters(material: ShaderMaterial, viewport_texture: Viewpo
 	material.set_shader_parameter(&"use_mirror_texture_linear", use_linear_filter)
 
 
+## Ensures Collider stays on layer 12 (entity_collider) with mask 2049 and removes any imported glTF StaticBody3D on layer 1.
+func _configure_mirror_colliders() -> void:
+	var collider := get_node_or_null("Collider") as PhysicsBody3D
+	if collider != null:
+		collider.collision_layer = 1 << (Pigments.ENTITY_COLLIDER_LAYER - 1)
+		collider.collision_mask = (
+			(1 << (Pigments.WORLD_GEOMETRY_LAYER - 1))
+			| (1 << (Pigments.ENTITY_COLLIDER_LAYER - 1))
+		)
+	var frame_root := get_node_or_null("mirror")
+	if frame_root == null:
+		return
+	var extra_bodies: Array[CollisionObject3D] = []
+	for child: Node in frame_root.find_children("*", "CollisionObject3D", true, false):
+		extra_bodies.append(child as CollisionObject3D)
+	for body: CollisionObject3D in extra_bodies:
+		body.collision_layer = 0
+		body.collision_mask = 0
+		if not Engine.is_editor_hint():
+			var parent := body.get_parent()
+			if parent != null:
+				parent.remove_child(body)
+			body.free()
+
+
 func _sync_collider_size() -> void:
+	var clamped_x: float = maxf(size.x, 0.05)
+	var clamped_y: float = maxf(size.y, 0.05)
 	var collider_shape := get_node_or_null("Collider/Shape") as CollisionShape3D
-	if collider_shape == null:
-		return
-	var box := collider_shape.shape as BoxShape3D
-	if box == null:
-		return
-	var target_size := Vector3(maxf(size.x, 0.05), maxf(size.y, 0.05), 0.1)
-	if not box.size.is_equal_approx(target_size):
-		box.size = target_size
+	if collider_shape != null and collider_shape.shape is BoxShape3D:
+		var box := collider_shape.shape as BoxShape3D
+		var target_size := Vector3(clamped_x, clamped_y, 0.1)
+		if not box.size.is_equal_approx(target_size):
+			box.size = target_size
+	var frame_shape := get_node_or_null("Collider/FrameShape") as CollisionShape3D
+	if frame_shape != null and frame_shape.shape is BoxShape3D:
+		var frame_node := get_node_or_null("mirror") as Node3D
+		frame_shape.disabled = frame_node == null or not frame_node.visible
+		var frame_box := frame_shape.shape as BoxShape3D
+		var target_frame_size := Vector3(clamped_x + 0.35, clamped_y + 0.375, 0.375)
+		if not frame_box.size.is_equal_approx(target_frame_size):
+			frame_box.size = target_frame_size

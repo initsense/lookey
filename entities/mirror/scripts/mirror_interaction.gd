@@ -407,23 +407,33 @@ func _build_exclude_rids(entity: PigmentEntity) -> Array:
 	rids.append_array(entity.get_collision_rids())
 	if _mirror.player:
 		rids.append(_mirror.player.get_rid())
-	var mirror_body: CollisionObject3D = _find_collision_object(_mirror_quad)
-	if mirror_body:
-		rids.append(mirror_body.get_rid())
+	_append_mirror_rids(_mirror, rids)
 	return rids
 
 
 func _build_chain_exclude_rids(entity: PigmentEntity, chain: Array) -> Array:
 	var rids: Array = _exclude_rids.get(entity, []).duplicate()
 	for m: Mirror3D in chain:
-		if m == null or m == _mirror or m._mirror_quad == null:
+		if m == null or m == _mirror:
 			continue
-		var body: CollisionObject3D = _find_collision_object(m._mirror_quad)
-		if body != null:
-			var rid: RID = body.get_rid()
-			if not rids.has(rid):
-				rids.append(rid)
+		_append_mirror_rids(m, rids)
 	return rids
+
+
+func _append_mirror_rids(mirror: Mirror3D, into: Array) -> void:
+	if mirror == null or not is_instance_valid(mirror):
+		return
+	var ancestor_body: CollisionObject3D = _find_collision_object(mirror)
+	if ancestor_body != null:
+		var ancestor_rid: RID = ancestor_body.get_rid()
+		if not into.has(ancestor_rid):
+			into.append(ancestor_rid)
+	for child: Node in mirror.find_children("*", "CollisionObject3D", true, false):
+		var co := child as CollisionObject3D
+		if co != null and is_instance_valid(co):
+			var rid: RID = co.get_rid()
+			if not into.has(rid):
+				into.append(rid)
 
 
 func _find_collision_object(from_node: Node) -> CollisionObject3D:

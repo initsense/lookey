@@ -80,6 +80,15 @@ axis_lock_angular_x = true
 axis_lock_angular_y = true
 axis_lock_angular_z = true
 script = ExtResource("1_ms4x1")
+first_cam_height = 1.7
+tilt_value = 0.01
+turn_lean_max = 0.017453292519943295
+turn_lean_return = 4.0
+cam_fov = 70.0
+walk_deccel = 10.0
+jump_velocity = 5.0
+wall_climb_height = 0.5
+probe_mask = 2049
 can_hit_wall_cut_velocity = true
 model_rot_speed = 6.5
 can_follow_cam_pos_when_aimed = true
@@ -182,7 +191,7 @@ metadata/_custom_type_script = "uid://d2tif6xsjkwnw"
 [node name="FloorRaycast" type="RayCast3D" parent="Raycasts"]
 unique_name_in_owner = true
 target_position = Vector3(0, -2, 0)
-collision_mask = 2
+collision_mask = 2049
 
 [node name="DebugHUD" type="CanvasLayer" parent="."]
 visible = false

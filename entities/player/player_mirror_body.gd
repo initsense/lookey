@@ -4,6 +4,7 @@ extends Node
 
 func _ready() -> void:
 	_show_body_in_mirrors()
+	_configure_ragdoll_layers()
 
 
 func _process(_delta: float) -> void:
@@ -57,3 +58,19 @@ func _assign_player_layer(node: Node) -> void:
 		(node as GeometryInstance3D).layers = 1 << (Pigments.PLAYER_LAYER - 1)
 	for child: Node in node.get_children():
 		_assign_player_layer(child)
+
+
+## Keeps ragdoll physical bones on Lookey's player layer (2) and solid mask (2049).
+func _configure_ragdoll_layers() -> void:
+	var visual := _visual_root()
+	if visual == null:
+		return
+	var player_bit: int = 1 << (Pigments.PLAYER_LAYER - 1)
+	var solid_mask: int = (
+		(1 << (Pigments.WORLD_GEOMETRY_LAYER - 1))
+		| (1 << (Pigments.ENTITY_COLLIDER_LAYER - 1))
+	)
+	for child: Node in visual.find_children("*", "PhysicalBone3D", true, false):
+		var bone := child as PhysicalBone3D
+		bone.collision_layer = player_bit
+		bone.collision_mask = solid_mask

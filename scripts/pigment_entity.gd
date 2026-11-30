@@ -96,6 +96,8 @@ var _parent_leaving: bool = false
 var _parent_exit_watched: Node = null
 ## Grabbable node whose target_body_ready signal we are listening to.
 var _watched_grabbable: Grabbable = null
+## Physics RIDs recorded on the previous _refresh_config pass so body swaps notify mirrors.
+var _last_body_rids: Array[RID] = []
 ## True during _ready, so Grabbable setup waits until sibling nodes are in the tree.
 var _in_ready: bool = false
 
@@ -360,8 +362,14 @@ func _refresh_config() -> void:
 	_update_real_world_collider()
 	_update_grab_area_enabled()
 	_watch_tree()
+	var had_previous_rids: bool = not _last_body_rids.is_empty()
+	var next_rids: Array[RID] = get_collision_rids()
+	var rids_changed: bool = had_previous_rids and next_rids != _last_body_rids
+	_last_body_rids = next_rids
 	_config_dirty = false
 	_refreshing = false
+	if rids_changed and not Engine.is_editor_hint():
+		colliders_rebuilt.emit()
 	if Engine.is_editor_hint():
 		update_configuration_warnings()
 

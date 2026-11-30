@@ -27,8 +27,7 @@ shadow_enabled = true
 [node name="MirrorSun" parent="DirectionalLight3D" unique_id=1644091055 instance=ExtResource("2_1xtl4")]
 
 [node name="Player" parent="." unique_id=317014982 instance=ExtResource("3_8gk7p")]
-transform = Transform3D(-0.9972868, 0, 0.07361438, 0, 1, 0, -0.07361438, 0, -0.9972868, -9.80959, 0, 9.725836)
-collision_mask = 509
+transform = Transform3D(-0.9972868, 0, 0.07361438, 0, 1, 0, -0.07361438, 0, -0.9972868, -2.2852972, 0, -6.5149803)
 first_cam_height = 1.7
 tilt_value = 0.01
 turn_lean_max = 0.01745329251994329
