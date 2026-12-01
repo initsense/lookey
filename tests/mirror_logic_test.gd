@@ -2818,6 +2818,194 @@ func test_mirror_preset_capture_default_parity_validation_and_apply() -> void:
 	fresh_mirror.free()
 
 
+func test_editor_hidden_entity_transparency_setting_is_registered_and_clamped() -> void:
+	var key: String = PigmentEntity.EDITOR_HIDDEN_TRANSPARENCY_SETTING
+	assert_bool(ProjectSettings.has_setting(key)).is_true()
+	var original: Variant = ProjectSettings.get_setting(key)
+	assert_float(PigmentEntity.get_editor_hidden_transparency()).is_equal_approx(
+		PigmentEntity.DEFAULT_EDITOR_HIDDEN_TRANSPARENCY,
+		1e-4
+	)
+
+	ProjectSettings.set_setting(key, -0.4)
+	assert_float(PigmentEntity.get_editor_hidden_transparency()).is_equal_approx(
+		PigmentEntity.MIN_EDITOR_HIDDEN_TRANSPARENCY,
+		1e-4
+	)
+
+	ProjectSettings.set_setting(key, 1.5)
+	assert_float(PigmentEntity.get_editor_hidden_transparency()).is_equal_approx(
+		PigmentEntity.MAX_EDITOR_HIDDEN_TRANSPARENCY,
+		1e-4
+	)
+
+	ProjectSettings.set_setting(key, original)
+
+
+func test_editor_hidden_entity_applies_semi_transparency_without_duplicating_materials() -> void:
+	var key: String = PigmentEntity.EDITOR_HIDDEN_TRANSPARENCY_SETTING
+	var original_setting: Variant = ProjectSettings.get_setting(key)
+	ProjectSettings.set_setting(key, PigmentEntity.DEFAULT_EDITOR_HIDDEN_TRANSPARENCY)
+
+	var root := Node3D.new()
+	add_child(root)
+
+	var group := Node3D.new()
+	group.name = "HiddenGroup"
+	var mesh := _make_mesh_instance("Mesh", BoxMesh.new(), Vector3.ZERO)
+	group.add_child(mesh)
+	var csg := CSGBox3D.new()
+	csg.name = "CSGBox"
+	group.add_child(csg)
+
+	var child := Node3D.new()
+	child.name = "Pigment"
+	child.set_script(PIGMENT_ENTITY_SCRIPT)
+	var entity := child as PigmentEntity
+	entity._editor_hint_override = 1
+	entity.pigment = Pigments.Pigment.YELLOW
+	entity.hidden_entity = false
+	group.add_child(child)
+	root.add_child(group)
+	await get_tree().process_frame
+
+	var shared_yellow: StandardMaterial3D = PigmentEntity.PIGMENT_MATERIALS[Pigments.Pigment.YELLOW]
+	assert_float(mesh.transparency).is_equal_approx(0.0, 1e-4)
+	assert_float(csg.transparency).is_equal_approx(0.0, 1e-4)
+	assert_object(mesh.material_override).is_same(shared_yellow)
+	assert_object(csg.material_override).is_same(shared_yellow)
+	assert_object(csg.material).is_same(shared_yellow)
+
+	# Toggling hidden_entity in the editor immediately ghosts all shapes without duplicating materials.
+	entity.hidden_entity = true
+	assert_float(mesh.transparency).is_equal_approx(PigmentEntity.DEFAULT_EDITOR_HIDDEN_TRANSPARENCY, 1e-4)
+	assert_float(csg.transparency).is_equal_approx(PigmentEntity.DEFAULT_EDITOR_HIDDEN_TRANSPARENCY, 1e-4)
+	assert_object(mesh.material_override).is_same(shared_yellow)
+	assert_object(csg.material_override).is_same(shared_yellow)
+	assert_object(csg.material).is_same(shared_yellow)
+	assert_float(shared_yellow.albedo_color.a).is_equal_approx(1.0, 1e-4)
+
+	# Updating the project setting live refreshes editor transparency on the next process frame.
+	ProjectSettings.set_setting(key, 0.72)
+	await get_tree().process_frame
+	assert_float(mesh.transparency).is_equal_approx(0.72, 1e-4)
+	assert_float(csg.transparency).is_equal_approx(0.72, 1e-4)
+
+	ProjectSettings.set_setting(key, original_setting)
+	await get_tree().process_frame
+	assert_float(mesh.transparency).is_equal_approx(PigmentEntity.DEFAULT_EDITOR_HIDDEN_TRANSPARENCY, 1e-4)
+	assert_float(csg.transparency).is_equal_approx(PigmentEntity.DEFAULT_EDITOR_HIDDEN_TRANSPARENCY, 1e-4)
+
+	# Toggling hidden_entity back off restores full opacity in the editor.
+	entity.hidden_entity = false
+	assert_float(mesh.transparency).is_equal_approx(0.0, 1e-4)
+	assert_float(csg.transparency).is_equal_approx(0.0, 1e-4)
+
+	root.queue_free()
+
+
+func test_editor_hidden_entity_preserves_custom_manifest_transparency_and_restores_saved_hidden_look() -> void:
+	var key: String = PigmentEntity.EDITOR_HIDDEN_TRANSPARENCY_SETTING
+	var original_setting: Variant = ProjectSettings.get_setting(key)
+	ProjectSettings.set_setting(key, PigmentEntity.DEFAULT_EDITOR_HIDDEN_TRANSPARENCY)
+
+	var root := Node3D.new()
+	add_child(root)
+
+	# 1. Pre-existing custom transparency on a manifest mesh is preserved across toggle and removal.
+	var custom_mesh := _make_mesh_instance("CustomGlassMesh", BoxMesh.new(), Vector3.ZERO)
+	custom_mesh.transparency = 0.25
+	var custom_child := Node3D.new()
+	custom_child.name = "Pigment"
+	custom_child.set_script(PIGMENT_ENTITY_SCRIPT)
+	var custom_entity := custom_child as PigmentEntity
+	custom_entity._editor_hint_override = 1
+	custom_entity.pigment = Pigments.Pigment.BLUE
+	custom_entity.hidden_entity = false
+	custom_mesh.add_child(custom_child)
+	root.add_child(custom_mesh)
+	await get_tree().process_frame
+
+	assert_float(custom_mesh.transparency).is_equal_approx(0.25, 1e-4)
+	custom_entity.hidden_entity = true
+	assert_float(custom_mesh.transparency).is_equal_approx(PigmentEntity.DEFAULT_EDITOR_HIDDEN_TRANSPARENCY, 1e-4)
+	custom_entity.hidden_entity = false
+	assert_float(custom_mesh.transparency).is_equal_approx(0.25, 1e-4)
+	custom_entity.hidden_entity = true
+	assert_float(custom_mesh.transparency).is_equal_approx(PigmentEntity.DEFAULT_EDITOR_HIDDEN_TRANSPARENCY, 1e-4)
+	custom_mesh.remove_child(custom_child)
+	custom_child.free()
+	assert_float(custom_mesh.transparency).is_equal_approx(0.25, 1e-4)
+
+	# 2. A scene saved while hidden under 0.55 and reopened after changing the setting to 0.70
+	# still normalizes its baseline look to 0.0 when PigmentEntity is removed.
+	ProjectSettings.set_setting(key, 0.70)
+	var saved_mesh := _make_mesh_instance("SavedHiddenMesh", BoxMesh.new(), Vector3.ZERO)
+	var hidden_red_layer: int = Pigments.get_entity_layer(Pigments.Pigment.RED, true)
+	saved_mesh.layers = 1 << (hidden_red_layer - 1)
+	saved_mesh.transparency = 0.55
+	saved_mesh.material_override = PigmentEntity.PIGMENT_MATERIALS[Pigments.Pigment.RED]
+	var saved_child := Node3D.new()
+	saved_child.name = "Pigment"
+	saved_child.set_script(PIGMENT_ENTITY_SCRIPT)
+	var saved_entity := saved_child as PigmentEntity
+	saved_entity._editor_hint_override = 1
+	saved_entity.pigment = Pigments.Pigment.RED
+	saved_entity.hidden_entity = true
+	saved_mesh.add_child(saved_child)
+	root.add_child(saved_mesh)
+	await get_tree().process_frame
+
+	assert_float(saved_mesh.transparency).is_equal_approx(0.70, 1e-4)
+	saved_mesh.remove_child(saved_child)
+	saved_child.free()
+	assert_float(saved_mesh.transparency).is_equal_approx(0.0, 1e-4)
+
+	ProjectSettings.set_setting(key, original_setting)
+	root.queue_free()
+
+
+func test_runtime_resets_saved_editor_hidden_transparency_for_opaque_reveal_reflections() -> void:
+	var root := Node3D.new()
+	add_child(root)
+
+	# Simulate instantiating a .tscn saved from the editor with hidden_entity = true and transparency = 0.55.
+	var saved_mesh := _make_mesh_instance("RuntimeHiddenMesh", BoxMesh.new(), Vector3.ZERO)
+	var hidden_green_layer: int = Pigments.get_entity_layer(Pigments.Pigment.GREEN, true)
+	saved_mesh.layers = 1 << (hidden_green_layer - 1)
+	saved_mesh.transparency = PigmentEntity.DEFAULT_EDITOR_HIDDEN_TRANSPARENCY
+	var saved_csg := CSGBox3D.new()
+	saved_csg.name = "RuntimeHiddenCSG"
+	saved_csg.layers = 1 << (hidden_green_layer - 1)
+	saved_csg.transparency = PigmentEntity.DEFAULT_EDITOR_HIDDEN_TRANSPARENCY
+
+	var holder := Node3D.new()
+	holder.name = "SavedHiddenHolder"
+	holder.add_child(saved_mesh)
+	holder.add_child(saved_csg)
+	var entity := _add_pigment_child(holder, Pigments.Pigment.GREEN, true)
+	# Default _editor_hint_override (0) uses Engine.is_editor_hint() == false in headless game runs;
+	# also verify explicit _editor_hint_override = -1 transition from editor preview.
+	root.add_child(holder)
+	await get_tree().physics_frame
+
+	assert_float(saved_mesh.transparency).is_equal_approx(0.0, 1e-4)
+	assert_float(saved_csg.transparency).is_equal_approx(0.0, 1e-4)
+	assert_bool(_has_layer(saved_mesh.layers, hidden_green_layer)).is_true()
+	assert_bool(_has_layer(saved_csg.layers, hidden_green_layer)).is_true()
+	assert_object(saved_mesh.material_override).is_same(PigmentEntity.PIGMENT_MATERIALS[Pigments.Pigment.GREEN])
+
+	entity._editor_hint_override = 1
+	assert_float(saved_mesh.transparency).is_equal_approx(PigmentEntity.DEFAULT_EDITOR_HIDDEN_TRANSPARENCY, 1e-4)
+	assert_float(saved_csg.transparency).is_equal_approx(PigmentEntity.DEFAULT_EDITOR_HIDDEN_TRANSPARENCY, 1e-4)
+
+	entity._editor_hint_override = -1
+	assert_float(saved_mesh.transparency).is_equal_approx(0.0, 1e-4)
+	assert_float(saved_csg.transparency).is_equal_approx(0.0, 1e-4)
+
+	root.queue_free()
+
+
 func _spawn_sized_object(
 	parent: Node,
 	node_name: String,

@@ -24,8 +24,8 @@ MirrorManager="*res://scripts/mirror_manager.gd"
 
 [display]
 
-window/size/viewport_width=1920
-window/size/viewport_height=1080
+window/size/viewport_width=2560
+window/size/viewport_height=1440
 window/size/resizable=false
 
 [editor_plugins]
@@ -239,6 +239,7 @@ options_menu={
 
 [lookey]
 
+editor/hidden_entity_transparency=0.55
 mirrors/max_render_depth=3
 
 [physics]

@@ -7,8 +7,9 @@ extends Node3D
 ## shape on that object gets the pigment's render layer, so reveal and dissolve mirrors can
 ## hide or show it. Colliders turn solid or not with those mirrors. You can leave the color
 ## as the shared pigment material, or assign your own. Adding this node in the editor paints
-## that color immediately. A hidden object keeps its hidden layer, and the editor view still
-## shows it because the editor camera draws every layer.
+## that color immediately. A hidden object keeps its hidden layer and shows up semi-transparent
+## in the 3D editor so you can still place it and see walls, floors, and mirrors through it;
+## when the game runs, it stays invisible in the real-world and renders solid inside reveal-mirrors.
 ## No collider yet? Press "Generate collider" in the Inspector, or one is generated when the game starts.
 
 ## Emitted after generate_collider() replaces this entity's collider bodies.
@@ -17,6 +18,13 @@ signal colliders_rebuilt
 const GROUP_NAME: StringName = &"pigment_entities"
 ## Name of the body that generate_collider() creates.
 const GENERATED_COLLIDER_NAME: StringName = &"Collider"
+## Project setting that controls how see-through hidden entities appear in the 3D editor (0 = solid, 0.95 = almost invisible).
+const EDITOR_HIDDEN_TRANSPARENCY_SETTING: String = "lookey/editor/hidden_entity_transparency"
+## Default editor transparency applied to hidden entities when the project setting is unchanged.
+const DEFAULT_EDITOR_HIDDEN_TRANSPARENCY: float = 0.55
+## Minimum and maximum allowed editor transparency so hidden shapes never vanish completely in the viewport.
+const MIN_EDITOR_HIDDEN_TRANSPARENCY: float = 0.0
+const MAX_EDITOR_HIDDEN_TRANSPARENCY: float = 0.95
 ## Meshes with more unique vertices than this are sampled through their simplified convex hull
 ## when mirrors check whether the entity is linked, so detailed models stay cheap.
 const MAX_LINK_SAMPLE_POINTS: int = 64
@@ -37,18 +45,20 @@ const PIGMENT_MATERIALS: Dictionary[Pigments.Pigment, StandardMaterial3D] = {
 @export_category("Pigment")
 ## When enabled, this object is a hidden-entity: invisible in the real-world, seen only in the
 ## reflected-world of a compatible reveal-mirror, and solid only while linked through one.
+## Shown semi-transparent in the 3D editor so you can see through it while building levels,
+## and drawn completely solid inside reveal-mirrors when the game runs.
 @export var hidden_entity: bool = false:
 	set(value):
 		hidden_entity = value
 		_config_dirty = true
-		if Engine.is_editor_hint() and is_inside_tree():
+		if _is_editor_preview() and is_inside_tree():
 			_refresh_config()
 ## The color of this object. Determines which mirrors can reveal or dissolve it (White works with every mirror color).
 @export var pigment: Pigments.Pigment = Pigments.Pigment.WHITE:
 	set(value):
 		pigment = value
 		_config_dirty = true
-		if Engine.is_editor_hint() and is_inside_tree():
+		if _is_editor_preview() and is_inside_tree():
 			_refresh_config()
 ## Material painted on this object's shapes. Leave empty to use the shared color of the pigment above.
 ## Assigning one does not change which mirrors can reveal or dissolve the object.
@@ -56,7 +66,7 @@ const PIGMENT_MATERIALS: Dictionary[Pigments.Pigment, StandardMaterial3D] = {
 	set(value):
 		surface_material = value
 		_config_dirty = true
-		if Engine.is_editor_hint() and is_inside_tree():
+		if _is_editor_preview() and is_inside_tree():
 			_refresh_config()
 
 @export_category("Collider")
@@ -100,6 +110,26 @@ var _watched_grabbable: Grabbable = null
 var _last_body_rids: Array[RID] = []
 ## True during _ready, so Grabbable setup waits until sibling nodes are in the tree.
 var _in_ready: bool = false
+## Overrides Engine.is_editor_hint() in headless tests (0 uses Engine.is_editor_hint(), 1 forces editor, -1 forces runtime).
+var _editor_hint_override: int = 0:
+	set(value):
+		if _editor_hint_override == value:
+			return
+		_editor_hint_override = value
+		_config_dirty = true
+		if is_inside_tree():
+			_refresh_config()
+
+
+## Returns how see-through hidden entities appear in the 3D editor, clamped to a safe visible range.
+static func get_editor_hidden_transparency() -> float:
+	var configured: Variant = ProjectSettings.get_setting(
+		EDITOR_HIDDEN_TRANSPARENCY_SETTING,
+		DEFAULT_EDITOR_HIDDEN_TRANSPARENCY
+	)
+	if configured is float or configured is int:
+		return clampf(float(configured), MIN_EDITOR_HIDDEN_TRANSPARENCY, MAX_EDITOR_HIDDEN_TRANSPARENCY)
+	return DEFAULT_EDITOR_HIDDEN_TRANSPARENCY
 
 
 func _ready() -> void:
@@ -107,7 +137,7 @@ func _ready() -> void:
 	add_to_group(GROUP_NAME)
 	_refresh_config()
 	_in_ready = false
-	if not Engine.is_editor_hint():
+	if not _is_editor_preview():
 		_disable_csg_collision()
 		if (
 			not _has_blocking_body()
@@ -133,7 +163,7 @@ func _exit_tree() -> void:
 
 func _process(_delta: float) -> void:
 	# In the editor, show the same material and layers the game uses, so the Inspector tells the truth.
-	if not Engine.is_editor_hint():
+	if not _is_editor_preview():
 		return
 	if _config_dirty or _material_was_overwritten():
 		_refresh_config()
@@ -141,7 +171,7 @@ func _process(_delta: float) -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	if Engine.is_editor_hint():
+	if _is_editor_preview():
 		return
 	if _pending_dissolve_restore:
 		_try_restore_dissolve_collider()
@@ -154,7 +184,7 @@ func _notification(what: int) -> void:
 		_parent_leaving = false
 		_watch_parent_exit()
 		_refresh_config()
-	elif what == NOTIFICATION_CHILD_ORDER_CHANGED and Engine.is_editor_hint():
+	elif what == NOTIFICATION_CHILD_ORDER_CHANGED and _is_editor_preview():
 		_config_dirty = true
 		update_configuration_warnings()
 
@@ -298,7 +328,7 @@ func generate_collider() -> void:
 
 	_refreshing = false
 	_refresh_config()
-	if Engine.is_editor_hint():
+	if _is_editor_preview():
 		update_configuration_warnings()
 	colliders_rebuilt.emit()
 
@@ -352,7 +382,7 @@ func _refresh_config() -> void:
 	_refreshing = true
 	_resolve_nodes()
 	_sync_grabbable_connection()
-	if not Engine.is_editor_hint() and _carry_setup_allowed():
+	if not _is_editor_preview() and _carry_setup_allowed():
 		var grab := _entity_grabbable()
 		if grab != null:
 			grab.ensure_setup()
@@ -368,9 +398,9 @@ func _refresh_config() -> void:
 	_last_body_rids = next_rids
 	_config_dirty = false
 	_refreshing = false
-	if rids_changed and not Engine.is_editor_hint():
+	if rids_changed and not _is_editor_preview():
 		colliders_rebuilt.emit()
-	if Engine.is_editor_hint():
+	if _is_editor_preview():
 		update_configuration_warnings()
 
 
@@ -505,7 +535,12 @@ func _remember_painted_node(node: Node) -> void:
 	if node is VisualInstance3D:
 		look["layers"] = (node as VisualInstance3D).layers
 	if node is GeometryInstance3D:
-		look["material_override"] = (node as GeometryInstance3D).material_override
+		var geometry := node as GeometryInstance3D
+		look["material_override"] = geometry.material_override
+		# A shape saved to disk while already on a hidden pigment layer carried editor-only
+		# semi-transparency, so its pre-paint baseline is opaque rather than that saved preview alpha.
+		var was_saved_hidden: bool = (geometry.layers & Pigments.HIDDEN_PIGMENT_MASK) != 0
+		look["transparency"] = 0.0 if was_saved_hidden else geometry.transparency
 	if node is CSGShape3D:
 		look["csg_material"] = (node as CSGShape3D).material
 	if node is CollisionObject3D:
@@ -526,8 +561,12 @@ func _restore_painted_look() -> void:
 		var look: Dictionary = _painted_look[node]
 		if node is VisualInstance3D and look.has("layers"):
 			(node as VisualInstance3D).layers = int(look["layers"])
-		if node is GeometryInstance3D and look.has("material_override"):
-			(node as GeometryInstance3D).material_override = look["material_override"] as Material
+		if node is GeometryInstance3D:
+			var geometry := node as GeometryInstance3D
+			if look.has("material_override"):
+				geometry.material_override = look["material_override"] as Material
+			if look.has("transparency"):
+				geometry.transparency = float(look["transparency"])
 		if node is CSGShape3D and look.has("csg_material"):
 			(node as CSGShape3D).material = look["csg_material"] as Material
 		if node is CollisionObject3D and look.has("collision_layer"):
@@ -587,6 +626,9 @@ func _apply_layers_and_material() -> void:
 		if not is_instance_valid(geometry):
 			continue
 		geometry.material_override = material
+		var target_transparency: float = _get_target_transparency(geometry)
+		if not is_equal_approx(geometry.transparency, target_transparency):
+			geometry.transparency = target_transparency
 		# CSG brushes tint from their own material slot; material_override alone often stays gray in the editor.
 		if geometry is CSGShape3D:
 			(geometry as CSGShape3D).material = material
@@ -603,10 +645,27 @@ func _apply_layers_and_material() -> void:
 			body.collision_mask = player_mask
 
 
+func _is_editor_preview() -> bool:
+	if _editor_hint_override != 0:
+		return _editor_hint_override > 0
+	return Engine.is_editor_hint()
+
+
+func _get_target_transparency(geometry: GeometryInstance3D) -> float:
+	if hidden_entity:
+		return get_editor_hidden_transparency() if _is_editor_preview() else 0.0
+	var look: Dictionary = _painted_look.get(geometry, {})
+	return float(look.get("transparency", 0.0))
+
+
 func _material_was_overwritten() -> bool:
 	var material: Material = get_resolved_material()
 	for geometry: GeometryInstance3D in geometries:
-		if is_instance_valid(geometry) and geometry.material_override != material:
+		if not is_instance_valid(geometry):
+			continue
+		if geometry.material_override != material:
+			return true
+		if not is_equal_approx(geometry.transparency, _get_target_transparency(geometry)):
 			return true
 	return false
 

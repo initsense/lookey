@@ -32,6 +32,10 @@ shadow_enabled = true
 
 [node name="Player" parent="." unique_id=317014982 instance=ExtResource("3_8gk7p")]
 transform = Transform3D(-0.9972868, 0, 0.07361438, 0, 1, 0, -0.07361438, 0, -0.9972868, -2.2852972, 0, 6.4850197)
+can_slide = false
+can_climb_ledges = false
+can_climb_walls = false
+can_wall_run = false
 
 [node name="Level" type="Node3D" parent="." unique_id=348995337]
 
