@@ -24,6 +24,18 @@ const HIDDEN_PIGMENT_MASK: int = (
 	(1 << 12) | (1 << 13) | (1 << 14) | (1 << 15) | (1 << 16) | (1 << 17) | (1 << 18)
 )
 
+## Both manifest and hidden pigment layers (3..9 and 13..19).
+const ALL_PIGMENT_LAYERS_MASK: int = MANIFEST_PIGMENT_MASK | HIDDEN_PIGMENT_MASK
+
+## Bitmask for the shared solid entity collider layer (layer 12).
+const ENTITY_COLLIDER_MASK: int = 1 << (ENTITY_COLLIDER_LAYER - 1)
+
+## Default endpoint inset (in meters) used by segment occlusion raycasts.
+const DEFAULT_OCCLUSION_EPSILON: float = 0.01
+
+## Safety cap on non-blocking pigment bodies skipped along a single raycast segment.
+const MAX_OCCLUSION_PASSTHROUGH_HITS: int = 16
+
 ## Layers 1–20 with the hidden-entity layers removed. Real-world cameras use this
 ## so a hidden block is invisible in the room and shows up only inside a reveal mirror.
 const REAL_WORLD_CAMERA_CULL_MASK: int = 0xFFFFF & ~HIDDEN_PIGMENT_MASK
@@ -158,3 +170,91 @@ static func compute_mirror_cull_mask(mirror_pigment: Pigment, is_reveal_mirror: 
 				mask &= ~(1 << (get_entity_layer(pigment, false) - 1))
 
 	return mask
+
+
+## Returns true when the segment from `from` to `to` is blocked by an obstacle visible under
+## `target_mask`, or by a non-pigment solid collider on layer 1 or layer 12.
+## Endpoints are inset by `epsilon`, and `hit_from_inside` stays false so a camera passing
+## through a dissolved manifest barrier matches backface-culled real-world rendering.
+static func is_segment_occluded(
+	space_state: PhysicsDirectSpaceState3D,
+	from: Vector3,
+	to: Vector3,
+	target_mask: int,
+	exclude: Array,
+	epsilon: float = DEFAULT_OCCLUSION_EPSILON
+) -> bool:
+	if space_state == null:
+		return false
+	var offset: Vector3 = to - from
+	var length: float = offset.length()
+	if length <= epsilon * 2.0:
+		return false
+
+	var dir: Vector3 = offset / length
+	var query := PhysicsRayQueryParameters3D.create(from + dir * epsilon, to - dir * epsilon)
+	query.collision_mask = target_mask | ENTITY_COLLIDER_MASK
+	query.collide_with_areas = false
+	query.hit_from_inside = false
+	query.exclude = exclude
+
+	var working_exclude: Array = exclude
+	var copied_exclude: bool = false
+	for _attempt: int in range(MAX_OCCLUSION_PASSTHROUGH_HITS):
+		var hit: Dictionary = space_state.intersect_ray(query)
+		if hit.is_empty():
+			return false
+		var collider := hit.get("collider") as CollisionObject3D
+		if collider == null or not is_instance_valid(collider):
+			return true
+		var col_layer: int = collider.collision_layer
+		if (col_layer & ALL_PIGMENT_LAYERS_MASK) != 0:
+			if (col_layer & target_mask) != 0:
+				return true
+			if not copied_exclude:
+				working_exclude = exclude.duplicate()
+				copied_exclude = true
+			working_exclude.append(hit["rid"])
+			query.exclude = working_exclude
+			continue
+		return true
+
+	return false
+
+
+## Appends all live CollisionObject3D RIDs belonging to `mirror` (including any ancestor
+## physics body or Grabbable-converted RigidBody3D) into `into` without duplicates.
+static func append_mirror_collision_rids(mirror: Node, into: Array) -> void:
+	if mirror == null or not is_instance_valid(mirror):
+		return
+	var ancestor: Node = mirror.get_parent()
+	while ancestor != null:
+		if ancestor is CollisionObject3D:
+			var ancestor_rid: RID = (ancestor as CollisionObject3D).get_rid()
+			if not into.has(ancestor_rid):
+				into.append(ancestor_rid)
+			break
+		ancestor = ancestor.get_parent()
+	_append_owned_mirror_body_rids(mirror, mirror, into)
+
+
+static func _append_owned_mirror_body_rids(node: Node, mirror_root: Node, into: Array) -> void:
+	for child: Node in node.get_children():
+		if not is_instance_valid(child) or child is Viewport:
+			continue
+		if child != mirror_root and (
+			child.is_in_group(&"pigment_entities")
+			or (child.get_node_or_null("Interaction") != null and child.get_node_or_null("MirrorNotifier") != null)
+		):
+			continue
+		if child is CollisionObject3D:
+			var rid: RID = (child as CollisionObject3D).get_rid()
+			if not into.has(rid):
+				into.append(rid)
+		if child.has_method(&"get_body"):
+			var grab_body := child.call(&"get_body") as CollisionObject3D
+			if grab_body != null and is_instance_valid(grab_body):
+				var grab_rid: RID = grab_body.get_rid()
+				if not into.has(grab_rid):
+					into.append(grab_rid)
+		_append_owned_mirror_body_rids(child, mirror_root, into)

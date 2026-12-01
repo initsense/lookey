@@ -19,10 +19,12 @@ var _linked_cache: Dictionary[PigmentEntity, bool] = {}
 var _linked_chains_cache: Dictionary[PigmentEntity, Array] = {}
 var _stagger_index: Dictionary[PigmentEntity, int] = {}
 var _exclude_rids: Dictionary[PigmentEntity, Array] = {}
+var _base_exclude_rids: Array = []
 var _tree_connected: bool = false
 
 
 func _ready() -> void:
+	_base_exclude_rids = _build_base_exclude_rids()
 	_refresh_tracked_entities()
 	# Entities placed after this mirror in the scene tree run their _ready()
 	# (and join GROUP_NAME) after our _ready(), while their node_added already fired.
@@ -43,6 +45,7 @@ func _exit_tree() -> void:
 	_linked_chains_cache.clear()
 	_stagger_index.clear()
 	_exclude_rids.clear()
+	_base_exclude_rids.clear()
 
 	var tree := get_tree()
 	if tree and _tree_connected:
@@ -63,6 +66,20 @@ func _physics_process(_delta: float) -> void:
 	# runs after node_added (including entities placed below Mirrors in a .tscn).
 	if _tracked_entities.size() != get_tree().get_node_count_in_group(PigmentEntity.GROUP_NAME):
 		_refresh_tracked_entities()
+
+	# Keep live player + outer-mirror RIDs fresh (e.g. when Grabbable converts Mirror/Collider to RigidBody3D).
+	var live_base_rids: Array = _build_base_exclude_rids()
+	if live_base_rids != _base_exclude_rids:
+		_base_exclude_rids = live_base_rids
+		for tracked: PigmentEntity in _tracked_entities:
+			if is_instance_valid(tracked):
+				_exclude_rids[tracked] = _build_exclude_rids(tracked)
+
+	if not _passes_outer_mirror_frame_gate():
+		for entity: PigmentEntity in _tracked_entities:
+			if is_instance_valid(entity):
+				_report_link_state(entity, false, [])
+		return
 
 	for entity: PigmentEntity in _tracked_entities:
 		if not is_instance_valid(entity):
@@ -105,8 +122,7 @@ func _evaluate_entity(entity: PigmentEntity) -> void:
 			var chain_eligible: bool = _is_entity_eligible_for_chain(entity, chain)
 			if is_linked and not chain_eligible:
 				continue
-			var chain_exclude: Array = _build_chain_exclude_rids(entity, chain)
-			if _any_vertex_reflection_visible_along_chain(entity, chain, chain_exclude):
+			if _any_vertex_reflection_visible_along_chain(entity, chain):
 				is_linked = true
 				linked_chains.append(chain)
 				if chain_eligible:
@@ -143,10 +159,10 @@ func _is_entity_eligible_for_chain(entity: PigmentEntity, chain: Array) -> bool:
 	)
 
 
-func _passes_outer_mirror_gates(entity: PigmentEntity) -> bool:
-	# A mirror the player cannot see, including one hidden in the scene, must not
-	# link or affect entities. The frustum check below is only a backup for a
-	# visible mirror whose on-screen notifier has not updated yet.
+func _passes_outer_mirror_frame_gate() -> bool:
+	# A mirror the player cannot see, including one hidden in the scene or viewed from
+	# behind its opaque back, must not link or affect entities. The frustum check below
+	# is only a backup for a visible mirror whose on-screen notifier has not updated yet.
 	if not _mirror.is_visible_in_tree():
 		return false
 
@@ -156,15 +172,22 @@ func _passes_outer_mirror_gates(entity: PigmentEntity) -> bool:
 	if not is_instance_valid(_mirror.player_cam):
 		return false
 
-	var camera_to_mirror: float = _mirror.global_position.distance_to(
-		_mirror.player_cam.global_position
-	)
-	if camera_to_mirror >= _mirror.freeze_distance:
+	var cam_pos: Vector3 = _mirror.player_cam.global_position
+	if _mirror.global_position.distance_to(cam_pos) >= _mirror.freeze_distance:
 		return false
 
+	var front_dist: float = (cam_pos - _mirror.get_mirror_origin()).dot(_mirror.get_mirror_normal())
+	if front_dist <= SURFACE_EPSILON:
+		return false
+
+	return true
+
+
+func _passes_outer_mirror_gates(entity: PigmentEntity) -> bool:
+	if not _passes_outer_mirror_frame_gate():
+		return false
 	if not entity.has_geometry():
 		return false
-
 	return true
 
 
@@ -191,26 +214,64 @@ func _passes_chain_gates(entity: PigmentEntity, chain: Array) -> bool:
 
 func _any_vertex_reflection_visible_along_chain(
 	entity: PigmentEntity,
-	chain: Array,
-	exclude: Array
+	chain: Array
 ) -> bool:
+	var count: int = chain.size()
+	if count == 0:
+		return false
+
+	var world_3d: World3D = get_world_3d()
+	if world_3d == null or world_3d.direct_space_state == null:
+		return false
+	var space_state: PhysicsDirectSpaceState3D = world_3d.direct_space_state
+
+	var seg0_mask: int = _compute_segment_occlusion_mask(chain, 0)
+	var seg0_exclude: Array = _build_segment0_exclude_rids(entity, chain[0] as Mirror3D)
+	var mid_masks: PackedInt32Array = PackedInt32Array()
+	var mid_excludes: Array = []
+	if count > 1:
+		mid_masks.resize(count - 1)
+		mid_excludes.resize(count - 1)
+		for i: int in range(count - 1):
+			mid_masks[i] = _compute_segment_occlusion_mask(chain, i + 1)
+			mid_excludes[i] = _build_mirror_pair_exclude_rids(
+				chain[i] as Mirror3D,
+				chain[i + 1] as Mirror3D
+			)
+	var outer_mirror: Mirror3D = chain[count - 1] as Mirror3D
+	var final_exclude: Array = (
+		_base_exclude_rids
+		if outer_mirror == _mirror
+		else _build_single_mirror_exclude_rids(outer_mirror)
+	)
+
 	var target_point: Vector3 = _mirror.player_cam.global_position
 	for world_vertex: Vector3 in entity.get_link_sample_points():
 		if _is_vertex_reflection_visible_along_chain(
+			space_state,
 			world_vertex,
 			chain,
 			target_point,
-			exclude
+			seg0_mask,
+			seg0_exclude,
+			mid_masks,
+			mid_excludes,
+			final_exclude
 		):
 			return true
 	return false
 
 
 func _is_vertex_reflection_visible_along_chain(
+	space_state: PhysicsDirectSpaceState3D,
 	world_vertex: Vector3,
 	chain: Array,
 	target_point: Vector3,
-	exclude: Array
+	seg0_mask: int,
+	seg0_exclude: Array,
+	mid_masks: PackedInt32Array,
+	mid_excludes: Array,
+	final_exclude: Array
 ) -> bool:
 	var count: int = chain.size()
 	if count == 0:
@@ -228,7 +289,8 @@ func _is_vertex_reflection_visible_along_chain(
 			m.get_mirror_origin()
 		)
 
-	# 2. Back-project from the player camera down to the object to find the bounce point on each mirror.
+	# 2. Back-project from the player camera down to the object to find the bounce point on each mirror,
+	# requiring both the observer and reflected source to lie on each mirror's reflecting front face.
 	var bounce_points: Array[Vector3] = []
 	bounce_points.resize(count)
 	var receiver_point: Vector3 = target_point
@@ -238,6 +300,11 @@ func _is_vertex_reflection_visible_along_chain(
 		var m: Mirror3D = chain[idx]
 		var m_normal: Vector3 = m.get_mirror_normal()
 		var m_origin: Vector3 = m.get_mirror_origin()
+		if (receiver_point - m_origin).dot(m_normal) <= SURFACE_EPSILON:
+			return false
+		if (unfolded[idx] - m_origin).dot(m_normal) <= SURFACE_EPSILON:
+			return false
+
 		var virtual_source: Vector3 = unfolded[idx + 1]
 		var direction: Vector3 = receiver_point - virtual_source
 		var denom: float = direction.dot(m_normal)
@@ -256,19 +323,45 @@ func _is_vertex_reflection_visible_along_chain(
 		receiver_point = q
 		idx -= 1
 
-	# 3. Check occlusion along each reflected segment using that sub-chain's mixed pigment
-	# and innermost mirror type, and along the final mirror-to-player segment using the real-world mask.
-	var first_segment_mask: int = _compute_segment_occlusion_mask(chain, 0)
-	if _raycast_blocked(world_vertex, bounce_points[0], first_segment_mask, exclude):
+	for i: int in range(count - 1):
+		var next_m: Mirror3D = chain[i + 1]
+		if (bounce_points[i] - next_m.get_mirror_origin()).dot(next_m.get_mirror_normal()) <= SURFACE_EPSILON:
+			return false
+
+	# 3. Check occlusion fail-fast:
+	# - Final real-world segment first, cast from player_cam toward the outer mirror (excluding only the
+	#   outer mirror + player, never the target entity or other mirrors) so walls/doors block activation
+	#   while walking backwards through a dissolved barrier keeps hit_from_inside = false aligned with CULL_BACK.
+	if Pigments.is_segment_occluded(
+		space_state,
+		target_point,
+		bounce_points[count - 1],
+		Pigments.REAL_WORLD_OCCLUSION_MASK,
+		final_exclude,
+		SURFACE_EPSILON
+	):
+		return false
+
+	if Pigments.is_segment_occluded(
+		space_state,
+		world_vertex,
+		bounce_points[0],
+		seg0_mask,
+		seg0_exclude,
+		SURFACE_EPSILON
+	):
 		return false
 
 	for i: int in range(count - 1):
-		var segment_mask: int = _compute_segment_occlusion_mask(chain, i + 1)
-		if _raycast_blocked(bounce_points[i], bounce_points[i + 1], segment_mask, exclude):
+		if Pigments.is_segment_occluded(
+			space_state,
+			bounce_points[i],
+			bounce_points[i + 1],
+			mid_masks[i],
+			mid_excludes[i] as Array,
+			SURFACE_EPSILON
+		):
 			return false
-
-	if _raycast_blocked(bounce_points[count - 1], target_point, Pigments.REAL_WORLD_OCCLUSION_MASK, exclude):
-		return false
 
 	return true
 
@@ -294,30 +387,6 @@ func _is_point_within_mirror_bounds(world_point: Vector3, mirror: Mirror3D) -> b
 		absf(local_point.x) <= mirror.size.x * 0.5
 		and absf(local_point.y) <= mirror.size.y * 0.5
 	)
-
-
-func _raycast_blocked(
-	from: Vector3,
-	to: Vector3,
-	collision_mask: int,
-	exclude: Array
-) -> bool:
-	var space_state := get_world_3d().direct_space_state
-	var offset: Vector3 = to - from
-	var length: float = offset.length()
-	if length <= SURFACE_EPSILON * 2.0:
-		return false
-
-	var direction: Vector3 = offset / length
-	var adjusted_from: Vector3 = from + direction * SURFACE_EPSILON
-	var adjusted_to: Vector3 = to - direction * SURFACE_EPSILON
-	var query := PhysicsRayQueryParameters3D.create(adjusted_from, adjusted_to)
-	query.exclude = exclude
-	query.collision_mask = collision_mask
-	query.collide_with_areas = false
-
-	var result: Dictionary = space_state.intersect_ray(query)
-	return not result.is_empty()
 
 
 func _reflect_point(point: Vector3, normal: Vector3, plane_origin: Vector3) -> Vector3:
@@ -407,47 +476,51 @@ func _track_entity(entity: PigmentEntity, seen: Dictionary) -> void:
 		_linked_chains_cache[entity] = []
 
 
+func _build_base_exclude_rids() -> Array:
+	var rids: Array = []
+	if is_instance_valid(_mirror.player):
+		rids.append(_mirror.player.get_rid())
+	Pigments.append_mirror_collision_rids(_mirror, rids)
+	return rids
+
+
 func _build_exclude_rids(entity: PigmentEntity) -> Array:
 	var rids: Array = []
 	rids.append_array(entity.get_collision_rids())
-	if _mirror.player:
+	for base_rid: Variant in _base_exclude_rids:
+		if not rids.has(base_rid):
+			rids.append(base_rid)
+	return rids
+
+
+func _build_segment0_exclude_rids(entity: PigmentEntity, inner_mirror: Mirror3D) -> Array:
+	if inner_mirror == _mirror:
+		return _exclude_rids.get(entity, _base_exclude_rids)
+	var rids: Array = []
+	rids.append_array(entity.get_collision_rids())
+	if is_instance_valid(_mirror.player):
+		var player_rid: RID = _mirror.player.get_rid()
+		if not rids.has(player_rid):
+			rids.append(player_rid)
+	Pigments.append_mirror_collision_rids(inner_mirror, rids)
+	return rids
+
+
+func _build_single_mirror_exclude_rids(mirror: Mirror3D) -> Array:
+	var rids: Array = []
+	if is_instance_valid(_mirror.player):
 		rids.append(_mirror.player.get_rid())
-	_append_mirror_rids(_mirror, rids)
+	Pigments.append_mirror_collision_rids(mirror, rids)
 	return rids
 
 
-func _build_chain_exclude_rids(entity: PigmentEntity, chain: Array) -> Array:
-	var rids: Array = _exclude_rids.get(entity, []).duplicate()
-	for m: Mirror3D in chain:
-		if m == null or m == _mirror:
-			continue
-		_append_mirror_rids(m, rids)
+func _build_mirror_pair_exclude_rids(mirror_a: Mirror3D, mirror_b: Mirror3D) -> Array:
+	var rids: Array = []
+	if is_instance_valid(_mirror.player):
+		rids.append(_mirror.player.get_rid())
+	Pigments.append_mirror_collision_rids(mirror_a, rids)
+	Pigments.append_mirror_collision_rids(mirror_b, rids)
 	return rids
-
-
-func _append_mirror_rids(mirror: Mirror3D, into: Array) -> void:
-	if mirror == null or not is_instance_valid(mirror):
-		return
-	var ancestor_body: CollisionObject3D = _find_collision_object(mirror)
-	if ancestor_body != null:
-		var ancestor_rid: RID = ancestor_body.get_rid()
-		if not into.has(ancestor_rid):
-			into.append(ancestor_rid)
-	for child: Node in mirror.find_children("*", "CollisionObject3D", true, false):
-		var co := child as CollisionObject3D
-		if co != null and is_instance_valid(co):
-			var rid: RID = co.get_rid()
-			if not into.has(rid):
-				into.append(rid)
-
-
-func _find_collision_object(from_node: Node) -> CollisionObject3D:
-	var node: Node = from_node
-	while node:
-		if node is CollisionObject3D:
-			return node as CollisionObject3D
-		node = node.get_parent()
-	return null
 
 
 func _on_tree_node_added(node: Node) -> void:

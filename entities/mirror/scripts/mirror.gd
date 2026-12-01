@@ -69,7 +69,7 @@ var player_cam: Camera3D
 		mirror_type = value
 		_pigment_dirty = true
 
-## When enabled, the mirror keeps updating its reflection even when the player is looking away.
+## When enabled, the mirror keeps updating its reflection even when the player is looking away, as long as no wall or obstacle blocks it from the player.
 @export var always_active: bool = true
 
 @export_category("Cull")

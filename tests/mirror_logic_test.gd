@@ -2103,6 +2103,429 @@ func test_mirror_finds_player_without_exports() -> void:
 	root.queue_free()
 
 
+func test_wall_between_player_and_mirror_blocks_linking_and_pauses_viewport() -> void:
+	var root := await _build_link_scene()
+	var mirror: Mirror3D = root.get_node("Mirror")
+	var hidden: PigmentEntity = root.get_node("Hidden")
+	var front: PigmentEntity = root.get_node("Front")
+	var interaction: Node = mirror.get_node("Interaction")
+	front.global_position = Vector3(40, 1, 0)
+	hidden.pigment = Pigments.Pigment.BLUE
+	hidden.hidden_entity = true
+	hidden.global_position = Vector3(0, 1.4, 1.5)
+	hidden._apply_layers_and_material()
+	hidden._update_real_world_collider()
+
+	mirror.pigment = Pigments.Pigment.BLUE
+	mirror.mirror_type = Mirror3D.MirrorType.REVEAL
+	mirror.always_active = true
+	mirror.size = Vector2(4.0, 3.0)
+	mirror._apply_pigment()
+
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	assert_bool(hidden.is_linked()).is_true()
+	assert_bool(hidden.is_collidable()).is_true()
+
+	# Place a solid Layer-1 wall between the player (z = -2) and the mirror (z = 3),
+	# leaving hidden (z = 1.5) on the mirror side of the wall (z = 0).
+	var wall := _make_solid_box_body("Wall", Vector3(6.0, 5.0, 0.3), 1, Vector3(0.0, 1.5, 0.0))
+	root.add_child(wall)
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+	assert_bool(hidden.is_linked()).is_false()
+	assert_bool(hidden.is_affected()).is_false()
+	assert_bool(hidden.is_collidable()).is_false()
+
+	# Shift the wall left so it still blocks the mirror's center (x = 0) while leaving
+	# the right half of the glass (x in [0.5 .. 2.0]) exposed to the player.
+	wall.global_position = Vector3(-2.5, 1.5, 0.0)
+	var exposed_hidden: PigmentEntity = _spawn_object(root, Pigments.Pigment.BLUE, true, Vector3(1.5, 1.4, 1.5))
+	var blocked_hidden: PigmentEntity = _spawn_object(root, Pigments.Pigment.BLUE, true, Vector3(-1.5, 1.4, 1.5))
+	hidden.global_position = Vector3(40, 1, 0)
+	interaction._refresh_tracked_entities()
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	assert_bool(exposed_hidden.is_linked()).is_true()
+	assert_bool(exposed_hidden.is_collidable()).is_true()
+	assert_bool(blocked_hidden.is_linked()).is_false()
+	assert_bool(blocked_hidden.is_collidable()).is_false()
+
+	root.queue_free()
+
+
+func test_manifest_barrier_blocks_mirror_from_blind_side_and_allows_backward_crossing() -> void:
+	var root := await _build_link_scene()
+	var player: CharacterBody3D = root.get_node("Player")
+	var mirror: Mirror3D = root.get_node("Mirror")
+	var interaction: Node = mirror.get_node("Interaction")
+	(root.get_node("Front") as Node3D).global_position = Vector3(40, 1, 0)
+	(root.get_node("Hidden") as Node3D).global_position = Vector3(-40, 1, 0)
+
+	mirror.pigment = Pigments.Pigment.BLUE
+	mirror.mirror_type = Mirror3D.MirrorType.DISSOLVE
+	mirror.always_active = true
+	mirror.size = Vector2(3.0, 3.0)
+	mirror._apply_pigment()
+
+	# Build an opaque manifest door spanning z in [-0.125 .. +0.125] between player (z = -2) and mirror (z = 3).
+	var door_mesh := BoxMesh.new()
+	door_mesh.size = Vector3(6.0, 5.0, 0.25)
+	var door_node := _make_mesh_instance("Door", door_mesh, Vector3.ZERO)
+	var door_body := StaticBody3D.new()
+	var door_shape := CollisionShape3D.new()
+	var door_box := BoxShape3D.new()
+	door_box.size = Vector3(6.0, 5.0, 0.25)
+	door_shape.shape = door_box
+	door_body.add_child(door_shape)
+	door_node.add_child(door_body)
+	var door_entity := _add_pigment_child(door_node, Pigments.Pigment.BLUE, false)
+	root.add_child(door_node)
+	door_node.global_position = Vector3(0.0, 1.5, 0.0)
+	interaction._refresh_tracked_entities()
+	await get_tree().physics_frame
+
+	# 1. Blind side (z = -2): the closed door blocks sightlines to the mirror behind it,
+	# so it must NOT dissolve itself and the mirror viewport stays paused.
+	player.global_position = Vector3(0.0, 0.0, -2.0)
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+	assert_bool(door_entity.is_linked()).is_false()
+	assert_bool(door_entity.is_affected()).is_false()
+	assert_bool(door_entity.is_collidable()).is_true()
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+
+	# 2. Mirror side (z = 1.2, facing +Z toward mirror at z = 3): door at z = 0 reflects in mirror and dissolves.
+	player.global_position = Vector3(0.0, 0.0, 1.2)
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	assert_bool(door_entity.is_linked()).is_true()
+	assert_bool(door_entity.is_affected()).is_true()
+	assert_bool(door_entity.is_collidable()).is_false()
+
+	# 3. Walking backwards through the dissolved door's interior (z = 0.06 and z = -0.06, inside [-0.125 .. 0.125]):
+	# hit_from_inside = false on player_cam -> mirror keeps the door dissolved all the way across.
+	for interior_z: float in [0.06, -0.06]:
+		player.global_position = Vector3(0.0, 0.0, interior_z)
+		await get_tree().physics_frame
+		await _wait_for_link_eval(interaction)
+		assert_bool(door_entity.is_linked()).is_true()
+		assert_bool(door_entity.is_affected()).is_true()
+		assert_bool(door_entity.is_collidable()).is_false()
+
+	# 4. Stepping out the far face (player_cam at z = -0.20 < -0.125 while capsule radius 0.5 still overlaps door):
+	# the door blocks the ray, re-solidifies, and pushes the player further onto the -Z side instead of bouncing back.
+	player.global_position = Vector3(0.0, 0.0, -0.20)
+	await get_tree().physics_frame
+	await _wait_for_link_eval(interaction)
+	await get_tree().physics_frame
+	assert_bool(door_entity.is_linked()).is_false()
+	assert_bool(door_entity.is_collidable()).is_true()
+	assert_float(player.global_position.z).is_less(-0.20)
+
+	root.queue_free()
+
+
+func test_other_mirror_and_solid_layer12_prop_block_mirror_while_revealed_hidden_passes_through() -> void:
+	var root := await _build_link_scene()
+	var mirror: Mirror3D = root.get_node("Mirror")
+	var hidden: PigmentEntity = root.get_node("Hidden")
+	var interaction: Node = mirror.get_node("Interaction")
+	(root.get_node("Front") as Node3D).global_position = Vector3(40, 1, 0)
+
+	mirror.pigment = Pigments.Pigment.BLUE
+	mirror.mirror_type = Mirror3D.MirrorType.REVEAL
+	mirror.size = Vector2(3.0, 3.0)
+	mirror._apply_pigment()
+	hidden.pigment = Pigments.Pigment.BLUE
+	hidden.hidden_entity = true
+	hidden.global_position = Vector3(0.0, 1.4, 1.8)
+	hidden._apply_layers_and_material()
+	hidden._update_real_world_collider()
+
+	# 1. Another Mirror3D (Layer 12 collider) placed between player (z = -2) and target mirror (z = 3) blocks both.
+	var blocker_mirror: Mirror3D = _add_mirror(
+		root, "BlockerMirror", Pigments.Pigment.RED, Mirror3D.MirrorType.REVEAL, Vector3.ZERO
+	)
+	blocker_mirror.size = Vector2(5.0, 4.0)
+	_place_mirror_glass(blocker_mirror, Vector3(0.0, 1.5, 0.5), Vector3.ZERO)
+	blocker_mirror._apply_mirror_config()
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+	assert_bool(hidden.is_linked()).is_false()
+
+	_place_mirror_glass(blocker_mirror, Vector3(40.0, 1.5, 0.5), Vector3.ZERO)
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	assert_bool(hidden.is_linked()).is_true()
+
+	# 2. A plain non-pigment solid body on Layer 12 also blocks both viewport and linking.
+	var layer12_mask: int = 1 << (Pigments.ENTITY_COLLIDER_LAYER - 1)
+	var prop := _make_solid_box_body("SolidProp", Vector3(5.0, 4.0, 0.4), layer12_mask, Vector3(0.0, 1.5, 0.5))
+	root.add_child(prop)
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+	assert_bool(hidden.is_linked()).is_false()
+	prop.global_position = Vector3(40.0, 1.5, 0.5)
+
+	# 3. A revealed hidden-entity (solid on Layer 12, invisible in the real-world) spanning the full
+	# sightline between player and mirror must NEVER occlude real-world sightlines or pause the viewport.
+	var revealed_hidden: PigmentEntity = _spawn_sized_object(
+		root,
+		"RevealedWall",
+		Pigments.Pigment.BLUE,
+		true,
+		Vector3(2.6, 2.6, 0.4),
+		Vector3(0.0, 1.5, 0.4)
+	)
+	interaction._refresh_tracked_entities()
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+	assert_bool(revealed_hidden.is_collidable()).is_true()
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	assert_bool(hidden.is_linked()).is_true()
+	assert_bool(hidden.is_collidable()).is_true()
+
+	root.queue_free()
+
+
+func test_mirror_back_face_does_not_link_entities_behind_mirror() -> void:
+	var root := await _build_link_scene()
+	var mirror: Mirror3D = root.get_node("Mirror")
+	var hidden: PigmentEntity = root.get_node("Hidden")
+	var interaction: Node = mirror.get_node("Interaction")
+	(root.get_node("Front") as Node3D).global_position = Vector3(40, 1, 0)
+
+	mirror.pigment = Pigments.Pigment.BLUE
+	mirror.mirror_type = Mirror3D.MirrorType.REVEAL
+	mirror._apply_pigment()
+	hidden.pigment = Pigments.Pigment.BLUE
+	hidden.hidden_entity = true
+	hidden.global_position = Vector3(0.0, 1.4, 0.5)
+	hidden._apply_layers_and_material()
+	hidden._update_real_world_collider()
+
+	# Turn the mirror around so its reflecting normal (+Z) faces away from both player (z = -2) and hidden (z = 0.5).
+	_place_mirror_glass(mirror, Vector3(0.0, 1.5, 3.0), Vector3.ZERO)
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+	assert_bool(hidden.is_linked()).is_false()
+	assert_bool(hidden.is_affected()).is_false()
+	assert_bool(hidden.is_collidable()).is_false()
+
+	# Turn the mirror back to face -Z toward player and hidden: linking immediately resumes.
+	_place_mirror_glass(mirror, Vector3(0.0, 1.5, 3.0), Vector3(0.0, PI, 0.0))
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+	assert_bool(hidden.is_linked()).is_true()
+	assert_bool(hidden.is_affected()).is_true()
+	assert_bool(hidden.is_collidable()).is_true()
+
+	root.queue_free()
+
+
+func test_l_corner_inner_mirror_behind_wall_renders_and_links_through_outer_mirror() -> void:
+	var root := await _build_nested_mirror_scene(
+		Pigments.Pigment.YELLOW,
+		Mirror3D.MirrorType.REVEAL,
+		Pigments.Pigment.BLUE,
+		Mirror3D.MirrorType.REVEAL
+	)
+	var inner_mirror: Mirror3D = root.get_node("InnerMirror")
+	var outer_mirror: Mirror3D = root.get_node("OuterMirror")
+	var inner_interaction: Node = inner_mirror.get_node("Interaction")
+	var outer_interaction: Node = outer_mirror.get_node("Interaction")
+
+	var green_hidden: PigmentEntity = _spawn_object(
+		root,
+		Pigments.Pigment.GREEN,
+		true,
+		Vector3(3.2, 2.5, 1.5)
+	)
+	inner_interaction._refresh_tracked_entities()
+	outer_interaction._refresh_tracked_entities()
+	inner_interaction.is_mirror_visible = false
+	outer_interaction.is_mirror_visible = true
+
+	# Place a solid wall at x = 1.0, z in [-3.0 .. 0.0], y in [0.0 .. 6.0] blocking direct sightlines
+	# between player (0, 1.7, -2) and InnerMirror's glass (centered at y ~ 3.19), while leaving
+	# OuterMirror (1.0, 3.19, 3.0) and the InnerMirror <-> OuterMirror path completely open around the corner.
+	var corner_wall := _make_solid_box_body("CornerWall", Vector3(0.2, 6.0, 3.0), 1, Vector3(1.0, 3.0, -1.5))
+	root.add_child(corner_wall)
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(outer_interaction)
+
+	# InnerMirror's direct viewport pauses behind the wall, while its ReflectedViewport for OuterMirror stays live!
+	assert_int(inner_mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+	assert_int(outer_mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	var refl_slot: int = inner_mirror.get_reflected_slot(Mirror3D.reflected_view_key([outer_mirror]))
+	assert_int(refl_slot).is_greater_equal(0)
+	assert_int(inner_mirror._reflected_viewports[refl_slot].render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	assert_bool(green_hidden.is_linked()).is_true()
+	assert_bool(green_hidden.is_affected()).is_true()
+	assert_bool(green_hidden.is_collidable()).is_true()
+
+	# A solid wall at z = 0.2, x in [0.95 .. 2.50] sits strictly across every InnerMirror <-> OuterMirror
+	# sightline ([0.98 .. 2.48]), severing the nested chain and unlinking green_hidden.
+	var mid_wall := _make_solid_box_body("MidWall", Vector3(1.55, 6.0, 0.2), 1, Vector3(1.725, 3.0, 0.2))
+	root.add_child(mid_wall)
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(outer_interaction)
+	assert_bool(_has_chain(outer_mirror, [inner_mirror, outer_mirror])).is_false()
+	assert_bool(green_hidden.is_linked()).is_false()
+	assert_bool(green_hidden.is_collidable()).is_false()
+
+	# Replace that solid wall at the exact same spot with a Blue manifest barrier when OuterMirror is a
+	# Blue DISSOLVE mirror: OuterMirror dissolves the barrier in its reflected-world (while keeping
+	# player -> OuterMirror at x <= 0.82 and green_hidden -> InnerMirror at x >= 2.80 clear), so
+	# [InnerMirror, OuterMirror] stays intact and green_hidden links around the corner!
+	mid_wall.global_position = Vector3(40.0, 3.0, 0.2)
+	outer_mirror.mirror_type = Mirror3D.MirrorType.DISSOLVE
+	outer_mirror._apply_pigment()
+	var dissolved_barrier: PigmentEntity = _spawn_sized_object(
+		root,
+		"DissolvedMidBarrier",
+		Pigments.Pigment.BLUE,
+		false,
+		Vector3(1.55, 6.0, 0.2),
+		Vector3(1.725, 3.0, 0.2)
+	)
+	outer_interaction._refresh_tracked_entities()
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(outer_interaction)
+	assert_that(dissolved_barrier).is_not_null()
+	assert_bool(_has_chain(outer_mirror, [inner_mirror, outer_mirror])).is_true()
+	assert_bool(green_hidden.is_linked()).is_true()
+	assert_bool(green_hidden.is_affected()).is_true()
+
+	root.queue_free()
+
+
+func test_tutorial_world_scene_blocks_mirrors_through_closed_door_and_walls() -> void:
+	var packed: PackedScene = load("res://world/scenes/tutorial/world.tscn")
+	var root: Node3D = packed.instantiate() as Node3D
+	add_child(root)
+
+	var player: CharacterBody3D = root.get_node("Player")
+	var player_cam: Camera3D = player.get_node("CamHolder/Camera3D")
+	player_cam.make_current()
+	var door_entity: PigmentEntity = root.get_node("Pigments/door/PigmentEntity")
+	var traphole_entity: PigmentEntity = root.get_node("Level/traphole/PigmentEntity")
+	var mirror3: Mirror3D = root.get_node("Mirrors/Mirror3")
+	var mirror4: Mirror3D = root.get_node("Mirrors/Mirror4")
+	var inter3: Node = mirror3.get_node("Interaction")
+	var inter4: Node = mirror4.get_node("Interaction")
+
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	# 1. Corridor blind side (-10, 0, 10) looking East (+X) at closed door (-6, 0, 10) with Mirror3 (0, 0, 10) behind it:
+	# CamHolder is pre-rotated PI around Y (facing +Z at yaw 0), so player yaw +PI/2 points camera along +X.
+	player.global_position = Vector3(-10.0, 0.0, 10.0)
+	player.rotation = Vector3(0.0, PI * 0.5, 0.0)
+	await get_tree().physics_frame
+	assert_float((-player_cam.global_basis.z).x).is_greater(0.99)
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(inter3)
+	assert_int(mirror3._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+	assert_bool(door_entity.is_linked()).is_false()
+	assert_bool(door_entity.is_collidable()).is_true()
+
+	# 2. Mirror side (-3, 0, 10) looking East (+X) at Mirror3: door (-6, 0, 10) reflects and dissolves!
+	player.global_position = Vector3(-3.0, 0.0, 10.0)
+	player.rotation = Vector3(0.0, PI * 0.5, 0.0)
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(inter3)
+	assert_int(mirror3._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	assert_bool(door_entity.is_linked()).is_true()
+	assert_bool(door_entity.is_affected()).is_true()
+	assert_bool(door_entity.is_collidable()).is_false()
+
+	# 3. Beneath closed traphole (-20, 0, 10) staring up at Mirror4 (-18, 9, 10) beyond the ceiling:
+	# closed traphole + ceiling block Mirror4 so traphole stays solid and Mirror4 stays paused.
+	player.global_position = Vector3(-20.0, 0.0, 10.0)
+	player_cam.global_transform = Transform3D(Basis.IDENTITY, Vector3(-20.0, 1.7, 10.0)).looking_at(
+		mirror4.get_mirror_origin(),
+		Vector3.FORWARD
+	)
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(inter4)
+	assert_int(mirror4._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+	assert_bool(traphole_entity.is_linked()).is_false()
+	assert_bool(traphole_entity.is_collidable()).is_true()
+
+	root.queue_free()
+
+
+func _spawn_sized_object(
+	parent: Node,
+	node_name: String,
+	pigment: Pigments.Pigment,
+	is_hidden: bool,
+	box_size: Vector3,
+	world_pos: Vector3
+) -> PigmentEntity:
+	var host := Node3D.new()
+	host.name = node_name
+	var box_mesh := BoxMesh.new()
+	box_mesh.size = box_size
+	host.add_child(_make_mesh_instance("Mesh", box_mesh, Vector3.ZERO))
+	var body := StaticBody3D.new()
+	var shape_node := CollisionShape3D.new()
+	var box_shape := BoxShape3D.new()
+	box_shape.size = box_size
+	shape_node.shape = box_shape
+	body.add_child(shape_node)
+	host.add_child(body)
+	var entity := _add_pigment_child(host, pigment, is_hidden)
+	parent.add_child(host)
+	host.global_position = world_pos
+	return entity
+
+
+func _make_solid_box_body(
+	node_name: String,
+	box_size: Vector3,
+	layer_mask: int,
+	world_pos: Vector3
+) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.name = node_name
+	body.collision_layer = layer_mask
+	body.collision_mask = 0
+	body.position = world_pos
+	var shape_node := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = box_size
+	shape_node.shape = box
+	body.add_child(shape_node)
+	return body
+
+
 func _make_mesh_instance(node_name: String, primitive: Mesh, position: Vector3) -> MeshInstance3D:
 	var mesh_instance := MeshInstance3D.new()
 	mesh_instance.name = node_name

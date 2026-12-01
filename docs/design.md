@@ -82,7 +82,9 @@ In order to be influenced by a mirror, an entity must first be `linked` to the p
 
 ## Linking
 
-An entity is `linked` to the player when some portion of its reflected geometry reaches the player through one or more visible mirrors.
+An entity is `linked` to the player when some portion of its reflected geometry reaches the player through the reflecting front face of one or more visible mirrors.
+
+A mirror links entities only across its reflecting front face, never through its opaque back.
 
 This condition is evaluated independently of whether any mirror renders that entity.
 
@@ -90,7 +92,7 @@ An entity can be linked through nested reflections. The number of mirrors betwee
 
 > **Example.** Mirror A reflects Mirror B. Mirror B reflects an object. If the player sees Mirror A, and the object’s reflected geometry reaches the player through Mirror B and Mirror A, then the object is linked to the player.
 
-An entity is linked only if its reflected geometry is not occluded, at any point along the reflection path, by an entity that is visible in the reflected-world of the mirror currently being evaluated.
+Along each reflected segment of the path, an entity is linked only if its reflected geometry is not occluded by world geometry, another mirror or solid prop, or an entity that is visible in the reflected-world of the mirror sub-chain governing that segment. Along the final segment from the outer mirror to the player, any visible real-world obstacle—including walls, closed manifest doors or barriers (even while dissolved, since dissolved manifest entities remain visible in the real-world), other mirrors, or solid props—blocks the sightline so a mirror behind an obstacle neither activates its reflection nor links entities through that obstacle. Hidden entities remain invisible in the real-world even while revealed, so they never occlude that final real-world segment.
 
 An entity that is not rendered in a mirror cannot occlude other entities in that mirror’s reflected-world.
 

@@ -19,6 +19,31 @@ const PLANE_EPSILON: float = 0.001
 ## Extra visibility margin (in meters) applied to shadow casters so off-axis mirror cameras
 ## never cull shadow casters whose shadows fall onto the mirror glass.
 const OFF_AXIS_SHADOW_CASTER_MARGIN: float = 25.0
+## Normalized half-extent offsets sampled across a mirror's glass to check player sightlines
+## (center first so unoccluded mirrors finish in one raycast).
+const DIRECT_SIGHTLINE_SAMPLES: Array[Vector2] = [
+	Vector2(0.0, 0.0),
+	Vector2(-0.9, -0.9),
+	Vector2(0.9, -0.9),
+	Vector2(0.9, 0.9),
+	Vector2(-0.9, 0.9),
+	Vector2(-0.9, 0.0),
+	Vector2(0.9, 0.0),
+	Vector2(0.0, -0.9),
+	Vector2(0.0, 0.9),
+	Vector2(-0.45, 0.0),
+	Vector2(0.45, 0.0),
+	Vector2(0.0, -0.45),
+	Vector2(0.0, 0.45),
+]
+## Normalized half-extent offsets sampled on consecutive mirrors along a reflection chain.
+const CHAIN_SIGHTLINE_SAMPLES: Array[Vector2] = [
+	Vector2(0.0, 0.0),
+	Vector2(-0.85, -0.85),
+	Vector2(0.85, -0.85),
+	Vector2(0.85, 0.85),
+	Vector2(-0.85, 0.85),
+]
 
 ## How many mirrors deep nested mirrors are drawn (1 to MAX_RENDER_DEPTH). Starts from the
 ## project setting and can be changed while the game runs.
@@ -207,10 +232,12 @@ func _get_chain_depth() -> int:
 
 func _schedule_viewports(active_mirrors: Array[Mirror3D]) -> void:
 	# Most centered outer mirrors first, so their views win when a mirror runs out of slots.
+	var visible_outer_set: Dictionary[Mirror3D, bool] = {}
 	var visible_outers: Array[Mirror3D] = []
 	for outer: Mirror3D in active_mirrors:
 		if _is_mirror_visible_to_player(outer):
 			visible_outers.append(outer)
+			visible_outer_set[outer] = true
 	visible_outers.sort_custom(func(a: Mirror3D, b: Mirror3D) -> bool:
 		return _get_outer_mirror_view_alignment(a) > _get_outer_mirror_view_alignment(b)
 	)
@@ -244,7 +271,7 @@ func _schedule_viewports(active_mirrors: Array[Mirror3D]) -> void:
 	if keys_by_mirror.is_empty():
 		for m: Mirror3D in active_mirrors:
 			m.freeze_reflected_view(true)
-			m.set_direct_viewport_active(_is_mirror_visible_to_player(m))
+			m.set_direct_viewport_active(visible_outer_set.has(m))
 		return
 
 	var slots_by_mirror: Dictionary[Mirror3D, PackedInt32Array] = {}
@@ -277,7 +304,7 @@ func _schedule_viewports(active_mirrors: Array[Mirror3D]) -> void:
 					m.release_reflected_slot(slot)
 		else:
 			m.freeze_reflected_view(true)
-		m.set_direct_viewport_active(_is_mirror_visible_to_player(m))
+		m.set_direct_viewport_active(visible_outer_set.has(m))
 
 
 ## Returns the mirrors a reflected view of chain[0] is drawn through, outer mirror first:
@@ -321,16 +348,47 @@ func _configure_chain_view(
 func _is_mirror_visible_to_player(mirror: Mirror3D) -> bool:
 	if mirror == null or mirror._mirror_quad == null:
 		return false
-	if mirror.always_active:
-		return true
 	var cam: Camera3D = mirror._get_active_camera()
 	if not is_instance_valid(cam):
 		return true
-	var half := Vector3(mirror.size.x * 0.5, mirror.size.y * 0.5, 0.05)
-	var world_aabb: AABB = mirror._mirror_quad.global_transform * AABB(-half, half * 2.0)
-	if not _is_aabb_in_frustum(world_aabb, cam.get_frustum()):
+	if not mirror.always_active:
+		var half := Vector3(mirror.size.x * 0.5, mirror.size.y * 0.5, 0.05)
+		var world_aabb: AABB = mirror._mirror_quad.global_transform * AABB(-half, half * 2.0)
+		if not _is_aabb_in_frustum(world_aabb, cam.get_frustum()):
+			return false
+	return _has_unoccluded_sightline_to_mirror(cam.global_position, mirror)
+
+
+func _has_unoccluded_sightline_to_mirror(observer_pos: Vector3, mirror: Mirror3D) -> bool:
+	if mirror == null or mirror._mirror_quad == null:
 		return false
-	return _is_point_pair_unoccluded(mirror.get_world_3d(), cam.global_position, mirror.get_mirror_origin())
+	var world: World3D = mirror.get_world_3d()
+	if world == null or world.direct_space_state == null:
+		return true
+	var space_state: PhysicsDirectSpaceState3D = world.direct_space_state
+
+	var exclude: Array = []
+	if is_instance_valid(mirror.player):
+		exclude.append(mirror.player.get_rid())
+	Pigments.append_mirror_collision_rids(mirror, exclude)
+
+	var half: Vector2 = mirror.get_world_size() * 0.5
+	var quad_basis: Basis = mirror._mirror_quad.global_basis.orthonormalized()
+	var quad_origin: Vector3 = mirror._mirror_quad.global_position
+	var right_vec: Vector3 = quad_basis.x * half.x
+	var up_vec: Vector3 = quad_basis.y * half.y
+
+	for sample: Vector2 in DIRECT_SIGHTLINE_SAMPLES:
+		var sample_pt: Vector3 = quad_origin + right_vec * sample.x + up_vec * sample.y
+		if not Pigments.is_segment_occluded(
+			space_state,
+			observer_pos,
+			sample_pt,
+			Pigments.REAL_WORLD_OCCLUSION_MASK,
+			exclude
+		):
+			return true
+	return false
 
 
 func _is_nested_mirror_in_player_frustum(inner_mirror: Mirror3D, outer_mirror: Mirror3D) -> bool:
@@ -388,18 +446,14 @@ func _get_reflected_observer_for_outer(outer: Mirror3D) -> Vector3:
 
 
 ## Checks whether light from chain[0] can bounce sequentially through chain[1..k-1]
-## and reach player_cam_pos without being blocked by solid world walls.
+## and reach player_cam_pos across each mirror's reflecting front face without rendered occlusion.
 func _is_chain_geometrically_valid(chain: Array[Mirror3D], player_cam_pos: Vector3) -> bool:
 	var count: int = chain.size()
 	if count < 2:
 		return true
 
-	# Check that consecutive mirrors are not separated by solid world walls (Layer 1).
-	for i: int in range(count - 1):
-		if not _is_mirror_pair_unoccluded(chain[i], chain[i + 1]):
-			return false
-
-	# 1. Compute unfolded observer positions from outermost mirror down to innermost mirror.
+	# 1. Compute unfolded observer positions from outermost mirror down to innermost mirror,
+	# requiring every bounce to face the mirror's reflecting front side.
 	var observers: Array[Vector3] = []
 	observers.resize(count)
 	observers[count - 1] = player_cam_pos
@@ -408,7 +462,7 @@ func _is_chain_geometrically_valid(chain: Array[Mirror3D], player_cam_pos: Vecto
 	while idx >= 1:
 		var m: Mirror3D = chain[idx]
 		var dist_to_plane: float = (observers[idx] - m.get_mirror_origin()).dot(m.get_mirror_normal())
-		if absf(dist_to_plane) <= PLANE_EPSILON:
+		if dist_to_plane <= PLANE_EPSILON:
 			return false
 		observers[idx - 1] = m.reflect_point(observers[idx])
 		idx -= 1
@@ -417,11 +471,11 @@ func _is_chain_geometrically_valid(chain: Array[Mirror3D], player_cam_pos: Vecto
 	var innermost_dist: float = (
 		(observers[0] - innermost.get_mirror_origin()).dot(innermost.get_mirror_normal())
 	)
-	if absf(innermost_dist) <= PLANE_EPSILON:
+	if innermost_dist <= PLANE_EPSILON:
 		return false
 
 	# 2. Unfold chain[0]'s quad corners across each subsequent mirror in the chain,
-	# clipping to each mirror's reflecting half-space and checking 2D projection overlap.
+	# clipping to each mirror's reflecting front half-space and checking 2D projection overlap.
 	var poly: PackedVector3Array = _get_mirror_quad_corners(innermost)
 	if poly.is_empty():
 		return false
@@ -432,13 +486,12 @@ func _is_chain_geometrically_valid(chain: Array[Mirror3D], player_cam_pos: Vecto
 		var plane_origin: Vector3 = receiving.get_mirror_origin()
 		var plane_normal: Vector3 = receiving.get_mirror_normal()
 		var obs_signed_dist: float = (obs_pos - plane_origin).dot(plane_normal)
-		if absf(obs_signed_dist) <= PLANE_EPSILON:
+		if obs_signed_dist <= PLANE_EPSILON:
 			return false
 
-		var side_sign: float = signf(obs_signed_dist)
 		var min_dist: float = maxf(receiving.cull_near, 0.01)
 
-		poly = _clip_polygon_to_plane(poly, plane_origin, plane_normal * side_sign, min_dist)
+		poly = _clip_polygon_to_plane(poly, plane_origin, plane_normal, min_dist)
 		if poly.is_empty():
 			return false
 
@@ -453,32 +506,75 @@ func _is_chain_geometrically_valid(chain: Array[Mirror3D], player_cam_pos: Vecto
 			for p_idx: int in range(poly.size()):
 				poly[p_idx] = receiving.reflect_point(poly[p_idx])
 
+	# 3. Verify that consecutive mirrors have an unoccluded front-face sightline in the
+	# reflected-world of the governing sub-chain (so dissolved manifest objects do not block chains).
+	for i: int in range(count - 1):
+		if not _is_chain_segment_unoccluded(chain, i):
+			return false
+
 	return true
 
 
-func _is_mirror_pair_unoccluded(mirror_a: Mirror3D, mirror_b: Mirror3D) -> bool:
-	if mirror_a == null or mirror_b == null:
+func _is_chain_segment_unoccluded(chain: Array[Mirror3D], seg_idx: int) -> bool:
+	var mirror_a: Mirror3D = chain[seg_idx]
+	var mirror_b: Mirror3D = chain[seg_idx + 1]
+	if mirror_a == null or mirror_b == null or mirror_a._mirror_quad == null or mirror_b._mirror_quad == null:
 		return false
-	return _is_point_pair_unoccluded(
-		mirror_a.get_world_3d(),
-		mirror_a.get_mirror_origin(),
-		mirror_b.get_mirror_origin()
-	)
-
-
-func _is_point_pair_unoccluded(world: World3D, from: Vector3, to: Vector3) -> bool:
+	var world: World3D = mirror_a.get_world_3d()
 	if world == null or world.direct_space_state == null:
 		return true
-	var offset: Vector3 = to - from
-	var length: float = offset.length()
-	if length <= 0.1:
-		return true
-	var dir: Vector3 = offset / length
-	var query := PhysicsRayQueryParameters3D.create(from + dir * 0.05, to - dir * 0.05)
-	query.collision_mask = 1 << (Pigments.WORLD_GEOMETRY_LAYER - 1)
-	query.collide_with_areas = false
-	var hit: Dictionary = world.direct_space_state.intersect_ray(query)
-	return hit.is_empty()
+	var space_state: PhysicsDirectSpaceState3D = world.direct_space_state
+
+	var sub_chain: Array = chain.slice(seg_idx + 1)
+	var governing_mirror: Mirror3D = sub_chain[0] as Mirror3D
+	var mixed_pigment: Pigments.Pigment = Pigments.mix_mirror_chain_pigment(sub_chain)
+	var is_reveal: bool = governing_mirror.mirror_type == Mirror3D.MirrorType.REVEAL
+	var segment_mask: int = (
+		Pigments.compute_mirror_cull_mask(mixed_pigment, is_reveal)
+		& Pigments.REFLECTED_OCCLUSION_MASK
+	)
+
+	var exclude: Array = []
+	if is_instance_valid(mirror_a.player):
+		exclude.append(mirror_a.player.get_rid())
+	elif is_instance_valid(mirror_b.player):
+		exclude.append(mirror_b.player.get_rid())
+	Pigments.append_mirror_collision_rids(mirror_a, exclude)
+	Pigments.append_mirror_collision_rids(mirror_b, exclude)
+
+	var a_origin: Vector3 = mirror_a.get_mirror_origin()
+	var a_normal: Vector3 = mirror_a.get_mirror_normal()
+	var b_origin: Vector3 = mirror_b.get_mirror_origin()
+	var b_normal: Vector3 = mirror_b.get_mirror_normal()
+	var samples_a: PackedVector3Array = _get_mirror_sample_points(mirror_a, CHAIN_SIGHTLINE_SAMPLES)
+	var samples_b: PackedVector3Array = _get_mirror_sample_points(mirror_b, CHAIN_SIGHTLINE_SAMPLES)
+
+	for pt_a: Vector3 in samples_a:
+		if (pt_a - b_origin).dot(b_normal) <= PLANE_EPSILON:
+			continue
+		for pt_b: Vector3 in samples_b:
+			if (pt_b - a_origin).dot(a_normal) <= PLANE_EPSILON:
+				continue
+			if not Pigments.is_segment_occluded(space_state, pt_a, pt_b, segment_mask, exclude):
+				return true
+
+	return false
+
+
+func _get_mirror_sample_points(mirror: Mirror3D, offsets: Array[Vector2]) -> PackedVector3Array:
+	var points := PackedVector3Array()
+	if mirror == null or mirror._mirror_quad == null:
+		return points
+	var half: Vector2 = mirror.get_world_size() * 0.5
+	var quad_basis: Basis = mirror._mirror_quad.global_basis.orthonormalized()
+	var quad_origin: Vector3 = mirror._mirror_quad.global_position
+	var right_vec: Vector3 = quad_basis.x * half.x
+	var up_vec: Vector3 = quad_basis.y * half.y
+	points.resize(offsets.size())
+	for i: int in offsets.size():
+		var sample: Vector2 = offsets[i]
+		points[i] = quad_origin + right_vec * sample.x + up_vec * sample.y
+	return points
 
 
 func _get_mirror_quad_corners(mirror: Mirror3D) -> PackedVector3Array:
