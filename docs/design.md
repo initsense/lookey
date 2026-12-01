@@ -100,6 +100,18 @@ An entity that is not rendered in a mirror cannot occlude other entities in that
 
 There can be one or multiple entities linked to the player through the same mirror.
 
+## Activation, viewport culling, and distance opacity
+
+By default (`always_active = false`), a mirror activates its `SubViewport` rendering, reflection-chain building, and entity linking only while all of the following hold:
+
+- Some portion of its reflecting front face lies inside the player camera's view frustum (nested mirrors reflected inside another mirror likewise render only while their reflected quad lies inside the player camera's frustum).
+- The player observes it from its reflecting front side, with an unoccluded real-world sightline to the glass.
+- When `use_activation_distance` is enabled (default), the distance from the observer viewpoint to the bounded mirror glass is less than `opaque_distance` (default `25 m`).
+
+Between `fade_start_distance` (default `20 m`) and `opaque_distance` (default `25 m`), the mirror smoothly crossfades its live reflection into a configurable solid `inactive_color` inside its pigment frame. At or beyond `opaque_distance`—whether viewed directly or along an unfolded nested reflection path—the glass becomes completely opaque, pauses its `SubViewport`, and stops linking or affecting entities. Setting `fade_start_distance` equal to or above `opaque_distance` produces an instant cutoff at `opaque_distance`, and turning `use_activation_distance` off keeps the mirror active at any distance. Enabling `always_active` keeps a mirror's `SubViewport` updating when off-screen while still respecting real-world obstacle occlusion and `opaque_distance`.
+
+Mirrors can share culling, activation distance, resolution, and visual settings through reusable **MirrorPreset** resources (`entities/mirror/presets/default.tres`), applied from the **Mirror preset** row at the top of the Inspector without changing a mirror's per-instance `size`, `pigment`, or `mirror_type`.
+
 ## Affected entity
 
 A linked entity becomes an `affected-entity` when it is eligible for the effect of at least one mirror reflection chain through which it is linked.

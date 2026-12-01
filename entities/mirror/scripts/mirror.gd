@@ -69,9 +69,6 @@ var player_cam: Camera3D
 		mirror_type = value
 		_pigment_dirty = true
 
-## When enabled, the mirror keeps updating its reflection even when the player is looking away, as long as no wall or obstacle blocks it from the player.
-@export var always_active: bool = true
-
 @export_category("Cull")
 ## Which 3D render layers this mirror's camera can see. Read-only in the Inspector because it is updated automatically from Pigment and Mirror Type.
 @export_flags_3d_render var cull_mask: int = 0xFFFFF:
@@ -80,11 +77,59 @@ var player_cam: Camera3D
 		_config_dirty = true
 
 ## How close an object can get to the mirror glass before it is clipped out of the reflection.
-@export var cull_near: float = 0.05
+@export var cull_near: float = 0.05:
+	set(value):
+		cull_near = value
+		_time_update_dirty = true
+
 ## How far away (in meters) the mirror can see objects in its reflection.
-@export var cull_far: float = 50.0
-## If the player is farther than this distance (in meters), the mirror pauses rendering to save performance.
-@export var freeze_distance: float = 50.0
+@export var cull_far: float = 50.0:
+	set(value):
+		cull_far = value
+		_time_update_dirty = true
+
+@export_group("Activation")
+## When off (default), this mirror pauses whenever it is outside the camera view, viewed from behind, blocked by an obstacle, or beyond Opaque Distance. Turn on to keep it updating even when you look away (still paused behind obstacles or beyond Opaque Distance).
+@export var always_active: bool = false:
+	set(value):
+		always_active = value
+		_time_update_dirty = true
+
+## Fades the reflection into Inactive Color and pauses rendering when the player moves far away. Turn off to keep this mirror active at any distance.
+@export var use_activation_distance: bool = true:
+	set(value):
+		var changed: bool = use_activation_distance != value
+		use_activation_distance = value
+		_config_dirty = true
+		_time_update_dirty = true
+		if changed:
+			_notify_inspector_changed()
+
+## Distance (in meters) from the glass where the reflection starts fading toward Inactive Color. Disabled when Use Activation Distance is off.
+@export_range(0.0, 500.0, 0.5, "or_greater", "suffix:m") var fade_start_distance: float = 20.0:
+	set(value):
+		fade_start_distance = value
+		_time_update_dirty = true
+
+## Distance (in meters) from the glass where the mirror becomes completely opaque and stops rendering or linking. Set Fade Start Distance equal to or above this value for an instant switch. Disabled when Use Activation Distance is off.
+@export_range(0.5, 500.0, 0.5, "or_greater", "suffix:m") var opaque_distance: float = 25.0:
+	set(value):
+		opaque_distance = value
+		_time_update_dirty = true
+
+## Color of the opaque non-reflecting glass surface shown when the player is beyond Opaque Distance (or before the mirror renders its first frame). Disabled when Use Activation Distance is off.
+@export var inactive_color: Color = Color(0.55, 0.6, 0.59, 1.0):
+	set(value):
+		inactive_color = value
+		_config_dirty = true
+		_time_update_dirty = true
+
+## Compatibility alias forwarding to opaque_distance.
+var freeze_distance: float:
+	get:
+		return opaque_distance
+	set(value):
+		opaque_distance = value
 
 @export_category("Resolution")
 ## Smooths the reflection texture when enabled, or shows crisp pixelated blocks when disabled.
@@ -92,6 +137,7 @@ var player_cam: Camera3D
 	set(value):
 		use_linear_filter = value
 		_config_dirty = true
+		_time_update_dirty = true
 
 ## Matches the mirror's sharpness to the player's camera resolution up close and lowers it smoothly with distance. Turn off to use Fixed Density (Pixels Per Unit) instead.
 @export var dynamic_resolution: bool = true:
@@ -154,7 +200,10 @@ var player_cam: Camera3D
 		_invalidate_resolution_state()
 
 ## Caps how many times per second the direct reflection updates. Set to -1 for unlimited (every frame).
-@export var max_fps: float = -1.0
+@export var max_fps: float = -1.0:
+	set(value):
+		max_fps = value
+		_time_update_dirty = true
 
 ## Subtle tint color applied to the glass reflection.
 @export var color: Color = Color(0.9, 0.97, 0.94):
@@ -193,6 +242,7 @@ var _resolution_dirty: bool = true
 var _reflected_pigments: Array[Pigments.Pigment] = []
 var _reflected_slot_keys: PackedStringArray = PackedStringArray()
 var _reflected_observers: PackedVector3Array = PackedVector3Array()
+var _reflected_mixes: PackedFloat32Array = PackedFloat32Array()
 var _current_resolution_scale: float = -1.0
 var _current_step_index: int = -1
 var _last_camera_viewport_size: Vector2i = Vector2i.ZERO
@@ -200,9 +250,11 @@ var _target_viewport_size: Vector2i = Vector2i(400, 400)
 var _reflected_viewport_size: Vector2i = Vector2i(400, 400)
 var _pending_direct_uv_rect: Rect2 = FULL_UV_RECT
 var _applied_direct_uv_rect: Rect2 = FULL_UV_RECT
+var _applied_reflection_mix: float = -1.0
 var _time_since_update: float = 0.0
 var _time_update_dirty: bool = true
 var _direct_update_allowed: bool = true
+var _is_direct_active: bool = false
 var _editor_in_frustum: bool = true
 var _has_rendered_direct: bool = false
 var _has_rendered_reflected: bool = false
@@ -242,9 +294,13 @@ func _ready() -> void:
 
 	if _mirror_viewport != null:
 		_mirror_viewport.use_occlusion_culling = true
+		if not Engine.is_editor_hint():
+			_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	for viewport: SubViewport in _reflected_viewports:
 		if viewport != null:
 			viewport.use_occlusion_culling = true
+			if not Engine.is_editor_hint():
+				viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
 	_apply_pigment()
 
@@ -280,51 +336,37 @@ static func get_mirror_transform(normal: Vector3, offset: Vector3) -> Transform3
 ## Side-effect-free camera preparation used when physics queries need up-to-date mirror transforms
 ## before the next render frame runs. Does not advance timers or change viewport update modes.
 func prepare_camera_only() -> bool:
-	if not is_inside_tree() or not is_visible_in_tree():
-		return false
-	if _mirror_viewport == null or not is_instance_valid(_mirror_viewport):
-		return false
-	if _mirror_quad == null or not is_instance_valid(_mirror_quad):
+	var active_camera: Camera3D = prepare_base_state()
+	if active_camera == null:
 		return false
 
-	var active_camera: Camera3D = _get_active_camera()
-	if not is_instance_valid(active_camera):
-		return false
-
-	if _pigment_dirty:
-		_apply_pigment()
-	if _config_dirty:
-		_config_dirty = false
-		_apply_mirror_config()
-
-	var distance_from_camera: float = global_position.distance_to(active_camera.global_position)
-	if distance_from_camera >= freeze_distance:
+	var observer_pos: Vector3 = _reflection_observer_position(active_camera)
+	var distance_to_glass: float = get_distance_to_glass(observer_pos)
+	if not is_within_activation_distance(distance_to_glass):
 		return false
 
 	_configure_mirror_camera(
 		_mirror_camera,
-		_reflection_observer_position(active_camera),
+		observer_pos,
 		cull_mask,
 		true
 	)
 	return true
 
 
-## Updates the mirror's direct player-facing reflection camera and settings for the current frame.
-## Returns true when the mirror is active and within range of the player camera.
-func prepare_frame(delta: float) -> bool:
-	if not is_inside_tree() or not is_visible_in_tree():
-		return false
-
+## Syncs dirty pigment/config state and ensures the real-world camera hides hidden pigment layers.
+## Runs on every mirror before distance or frustum gates; returns the active camera when visible in tree.
+func prepare_base_state() -> Camera3D:
+	if not is_inside_tree():
+		return null
 	if _mirror_viewport == null or not is_instance_valid(_mirror_viewport):
-		return false
-
+		return null
 	if _mirror_quad == null or not is_instance_valid(_mirror_quad):
-		return false
+		return null
 
 	var active_camera: Camera3D = _get_active_camera()
 	if not is_instance_valid(active_camera):
-		return false
+		return null
 
 	if not Engine.is_editor_hint():
 		# Hidden blocks stay on their own layers. The real-world camera must not draw those layers.
@@ -334,21 +376,25 @@ func prepare_frame(delta: float) -> bool:
 
 	if _pigment_dirty:
 		_apply_pigment()
+	if _config_dirty:
+		_config_dirty = false
+		_apply_mirror_config()
 
-	var distance_from_camera: float = global_position.distance_to(active_camera.global_position)
-	if distance_from_camera >= freeze_distance:
-		if _config_dirty:
-			_config_dirty = false
-			_apply_mirror_config()
-		_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
-		freeze_reflected_view(false)
-		_direct_update_allowed = false
-		return false
+	if not is_visible_in_tree():
+		return null
+
+	return active_camera
+
+
+## Updates dynamic resolution, UV crop, and the direct off-axis reflection camera for a visible mirror.
+func prepare_direct_frame(delta: float, active_camera: Camera3D, distance_to_glass: float) -> bool:
+	if not _is_direct_active:
+		_time_update_dirty = true
 
 	# Update resolution scale BEFORE evaluating _time_update_dirty so resolution changes
 	# immediately mark this frame as needing a fresh render.
 	var observer_pos: Vector3 = _reflection_observer_position(active_camera)
-	_update_direct_resolution_and_crop(active_camera, observer_pos)
+	_update_direct_resolution_and_crop(active_camera, observer_pos, distance_to_glass)
 
 	if _config_dirty:
 		_config_dirty = false
@@ -379,7 +425,46 @@ func prepare_frame(delta: float) -> bool:
 		_pending_direct_uv_rect
 	):
 		_direct_update_allowed = false
+		return false
 	return true
+
+
+## Updates only the reflected SubViewport target size for an off-screen inner mirror seen inside an outer mirror.
+func update_reflected_resolution_for_camera(active_camera: Camera3D, distance_to_glass: float) -> void:
+	if not dynamic_resolution:
+		if _resolution_dirty:
+			_apply_fixed_viewport_size()
+			_resolution_dirty = false
+		return
+	_update_resolution_scale(distance_to_glass)
+	_reflected_viewport_size = _compute_reflected_dynamic_size(_get_camera_viewport_size(active_camera))
+
+
+## Updates the mirror's direct player-facing reflection camera and settings for the current frame.
+## Returns true when the mirror is active and within range of the player camera.
+func prepare_frame(delta: float) -> bool:
+	var active_camera: Camera3D = prepare_base_state()
+	if active_camera == null:
+		return false
+
+	var observer_pos: Vector3 = _reflection_observer_position(active_camera)
+	var distance_to_glass: float = get_distance_to_glass(observer_pos)
+	if not is_within_activation_distance(distance_to_glass):
+		_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		freeze_reflected_view(false)
+		_direct_update_allowed = false
+		_is_direct_active = false
+		_push_reflection_mix(0.0)
+		return false
+
+	if Engine.is_editor_hint() and not always_active:
+		if (observer_pos - get_mirror_origin()).dot(get_mirror_normal()) <= MIN_PLANE_DISTANCE:
+			_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			_direct_update_allowed = false
+			_is_direct_active = false
+			return false
+
+	return prepare_direct_frame(delta, active_camera, distance_to_glass)
 
 
 ## Returns the slot key for a reflected view of this glass. The path lists the mirrors the glass is seen
@@ -413,19 +498,34 @@ func configure_reflected_view(
 	if _config_dirty:
 		_config_dirty = false
 		_apply_mirror_config()
-	_push_reflected_slot_parameters()
 
 	var viewport: SubViewport = _reflected_viewports[slot]
 	var camera: Camera3D = _reflected_cameras[slot]
 	if camera == null or viewport == null:
+		_reflected_mixes[slot] = 0.0
+		_push_reflected_slot_parameters()
+		return
+
+	var dist_to_glass: float = get_distance_to_glass(observer_position)
+	if not is_within_activation_distance(dist_to_glass):
+		_reflected_mixes[slot] = 0.0
+		_push_reflected_slot_parameters()
+		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		if _reflected_quad != null:
+			_reflected_quad.visible = true
 		return
 
 	if viewport.size != _reflected_viewport_size:
 		viewport.size = _reflected_viewport_size
 
 	if not _configure_mirror_camera(camera, observer_position, cull_mask_override, allow_nested_layer):
+		_reflected_mixes[slot] = 0.0
+		_push_reflected_slot_parameters()
 		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		return
+
+	_reflected_mixes[slot] = compute_reflection_mix(dist_to_glass)
+	_push_reflected_slot_parameters()
 	if _reflected_quad != null:
 		_reflected_quad.visible = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -480,6 +580,7 @@ func release_reflected_slot(slot: int) -> void:
 		return
 	_reflected_slot_keys[slot] = ""
 	_reflected_observers[slot] = UNUSED_REFLECTED_OBSERVER
+	_reflected_mixes[slot] = 0.0
 	_push_reflected_slot_parameters()
 	var viewport: SubViewport = _reflected_viewports[slot]
 	if viewport != null and is_instance_valid(viewport):
@@ -494,11 +595,17 @@ func freeze_reflected_view(keep_quad_visible: bool) -> void:
 		_reflected_quad.visible = keep_quad_visible and _has_rendered_reflected
 
 
-## Enables or pauses rendering on the direct player-facing viewport.
+## Enables or pauses rendering on the direct player-facing viewport and updates distance opacity blend.
 ## Only resizes the SubViewport and updates direct_uv_rect when actively rendering so a paused viewport is never cleared or stretched.
-func set_direct_viewport_active(active: bool, force_ignore_max_fps: bool = false) -> void:
+func set_direct_viewport_active(
+	active: bool,
+	force_ignore_max_fps: bool = false,
+	distance_to_glass: float = -1.0,
+	force_opaque: bool = false
+) -> void:
 	if _mirror_viewport == null or not is_instance_valid(_mirror_viewport):
 		return
+	_is_direct_active = active
 	var should_render: bool = active and (_direct_update_allowed or force_ignore_max_fps or not _has_rendered_direct)
 	if should_render:
 		if _mirror_viewport.size != _target_viewport_size:
@@ -508,6 +615,86 @@ func set_direct_viewport_active(active: bool, force_ignore_max_fps: bool = false
 		_has_rendered_direct = true
 	else:
 		_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+	if force_opaque or not _has_rendered_direct:
+		_push_reflection_mix(0.0)
+	elif distance_to_glass >= 0.0:
+		_push_reflection_mix(compute_reflection_mix(distance_to_glass))
+	elif active:
+		_push_reflection_mix(1.0)
+
+
+## Returns the headbob-free observer position for camera (CamHolder for the player camera).
+func get_observer_position(camera: Camera3D) -> Vector3:
+	if not is_instance_valid(camera):
+		return global_position
+	return _reflection_observer_position(camera)
+
+
+## Returns the shortest world-space distance (in meters) from point to this mirror's bounded glass rectangle.
+func get_distance_to_glass(point: Vector3) -> float:
+	return _distance_to_mirror_surface(point)
+
+
+## Returns true when this mirror is allowed to render and link at distance_to_glass.
+func is_within_activation_distance(distance_to_glass: float) -> bool:
+	if not use_activation_distance:
+		return true
+	return distance_to_glass < maxf(opaque_distance, 0.1)
+
+
+## Returns the [0..1] blend factor between Inactive Color (0.0) and live reflection (1.0) at distance_to_glass.
+func compute_reflection_mix(distance_to_glass: float) -> float:
+	if not use_activation_distance:
+		return 1.0
+	var opaque_dist: float = maxf(opaque_distance, 0.1)
+	if distance_to_glass >= opaque_dist:
+		return 0.0
+	var fade_start: float = clampf(fade_start_distance, 0.0, opaque_dist)
+	if distance_to_glass <= fade_start or is_equal_approx(fade_start, opaque_dist):
+		return 1.0
+	return smoothstep(opaque_dist, fade_start, distance_to_glass)
+
+
+## Returns outward-facing frustum planes for camera, using aspect-accurate analytic planes in headless mode.
+func get_camera_frustum_planes(camera: Camera3D) -> Array[Plane]:
+	if not is_instance_valid(camera):
+		return []
+	var vp_size: Vector2i = _get_camera_viewport_size(camera)
+	var vp_vec := Vector2(float(vp_size.x), float(vp_size.y))
+	var vp_rect_size: Vector2 = (
+		camera.get_viewport().get_visible_rect().size
+		if camera.get_viewport() != null
+		else vp_vec
+	)
+	if DisplayServer.get_name() == "headless" or vp_rect_size.x <= 64.0 or vp_rect_size.y <= 64.0:
+		return _build_analytic_frustum_planes(camera, vp_vec)
+	return camera.get_frustum()
+
+
+## Returns true when any part of this mirror's 3D glass rectangle lies inside camera's view frustum.
+func is_quad_in_camera_frustum(camera: Camera3D) -> bool:
+	if _mirror_quad == null or not is_instance_valid(camera):
+		return false
+	var world_size: Vector2 = get_world_size()
+	if world_size.x <= 1e-4 or world_size.y <= 1e-4:
+		return false
+	var quad_pos: Vector3 = _mirror_quad.global_position
+	var quad_right: Vector3 = _mirror_quad.global_basis.x.normalized()
+	var quad_up: Vector3 = _mirror_quad.global_basis.y.normalized()
+	var half_x: float = world_size.x * 0.5
+	var half_y: float = world_size.y * 0.5
+	var poly := PackedVector3Array([
+		quad_pos - quad_right * half_x - quad_up * half_y,
+		quad_pos + quad_right * half_x - quad_up * half_y,
+		quad_pos + quad_right * half_x + quad_up * half_y,
+		quad_pos - quad_right * half_x + quad_up * half_y,
+	])
+	for plane: Plane in get_camera_frustum_planes(camera):
+		poly = _clip_poly_against_frustum_plane(poly, plane)
+		if poly.is_empty():
+			return false
+	return true
 
 
 ## Returns the world-space width and height of the mirror glass, accounting for node scale.
@@ -541,7 +728,7 @@ func _handle_mirror(delta: float) -> void:
 	if not prepare_frame(delta):
 		return
 	if Engine.is_editor_hint():
-		if not _editor_in_frustum or not _direct_update_allowed:
+		if (not always_active and not _editor_in_frustum) or not _direct_update_allowed:
 			_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 			return
 		if _mirror_viewport.size != _target_viewport_size:
@@ -549,7 +736,13 @@ func _handle_mirror(delta: float) -> void:
 		_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 		_has_rendered_direct = true
 	else:
-		set_direct_viewport_active(true)
+		var active_camera: Camera3D = _get_active_camera()
+		var obs_pos: Vector3 = get_observer_position(active_camera)
+		var dist_to_glass: float = get_distance_to_glass(obs_pos)
+		var signed_dist: float = (obs_pos - get_mirror_origin()).dot(get_mirror_normal())
+		var active: bool = always_active or (signed_dist > MIN_PLANE_DISTANCE and is_quad_in_camera_frustum(active_camera))
+		var back_facing: bool = not always_active and signed_dist <= MIN_PLANE_DISTANCE
+		set_direct_viewport_active(active, false, dist_to_glass, back_facing)
 
 
 ## Viewpoint for this mirror's own camera. Headbob and shake move only the player
@@ -782,6 +975,8 @@ func _make_runtime_resources_unique() -> void:
 	var material: Material = _mirror_quad.get_active_material(0)
 	if material is ShaderMaterial:
 		_shader_material = (material as ShaderMaterial).duplicate(true)
+		_shader_material.set_shader_parameter(&"reflection_mix", 0.0)
+		_applied_reflection_mix = 0.0
 		_mirror_quad.set_surface_override_material(0, _shader_material)
 	else:
 		push_warning("Mirror material is missing or not a ShaderMaterial.")
@@ -834,9 +1029,11 @@ func _collect_reflected_views() -> void:
 	_reflected_slot_keys.fill("")
 	_reflected_observers.resize(MAX_REFLECTED_VIEWS)
 	_reflected_observers.fill(UNUSED_REFLECTED_OBSERVER)
+	_reflected_mixes.resize(MAX_REFLECTED_VIEWS)
+	_reflected_mixes.fill(0.0)
 
 
-## Sends every slot's viewpoint and frame color to the reflected glass shader.
+## Sends every slot's viewpoint, frame color, and distance fade mix to the reflected glass shader.
 func _push_reflected_slot_parameters() -> void:
 	if _reflected_shader_material == null:
 		return
@@ -845,6 +1042,7 @@ func _push_reflected_slot_parameters() -> void:
 		border_colors.append(Pigments.COLORS[slot_pigment])
 	_reflected_shader_material.set_shader_parameter(&"reflected_observers", _reflected_observers)
 	_reflected_shader_material.set_shader_parameter(&"reflected_border_colors", border_colors)
+	_reflected_shader_material.set_shader_parameter(&"reflected_mixes", _reflected_mixes)
 
 
 func _validate_property(property: Dictionary) -> void:
@@ -853,6 +1051,8 @@ func _validate_property(property: Dictionary) -> void:
 	match prop_name:
 		"cull_mask":
 			read_only = true
+		"fade_start_distance", "opaque_distance", "inactive_color":
+			read_only = not use_activation_distance
 		"pixels_per_unit":
 			read_only = dynamic_resolution
 		"full_resolution_distance", "min_resolution_distance", "max_resolution_scale", "min_resolution_scale", "resolution_steps", "reflected_resolution_scale":
@@ -897,6 +1097,16 @@ func _invalidate_resolution_state() -> void:
 	_resolution_dirty = true
 	_config_dirty = true
 	_time_update_dirty = true
+
+
+func _push_reflection_mix(mix_value: float) -> void:
+	if _shader_material == null or Engine.is_editor_hint():
+		return
+	var clamped: float = clampf(mix_value, 0.0, 1.0)
+	if is_equal_approx(_applied_reflection_mix, clamped):
+		return
+	_applied_reflection_mix = clamped
+	_shader_material.set_shader_parameter(&"reflection_mix", clamped)
 
 
 func _push_direct_uv_rect(rect: Rect2) -> void:
@@ -1014,8 +1224,16 @@ func _update_resolution_scale(distance_from_surface: float) -> float:
 
 
 ## Updates distance scale, target/reflected SubViewport sizes, and direct frustum crop UV rect in order.
-func _update_direct_resolution_and_crop(active_camera: Camera3D, observer_position: Vector3) -> void:
-	var surface_distance: float = _distance_to_mirror_surface(active_camera.global_position)
+func _update_direct_resolution_and_crop(
+	active_camera: Camera3D,
+	observer_position: Vector3,
+	distance_to_glass: float = -1.0
+) -> void:
+	var surface_distance: float = (
+		distance_to_glass
+		if distance_to_glass >= 0.0
+		else _distance_to_mirror_surface(observer_position)
+	)
 	var prev_scale: float = _current_resolution_scale
 	_update_resolution_scale(surface_distance)
 	var scale_changed: bool = not is_equal_approx(prev_scale, _current_resolution_scale)
@@ -1290,11 +1508,7 @@ func _compute_raw_visible_uv_and_footprint(
 		quad_pos - quad_right * half_x + quad_up * half_y,
 	])
 
-	var frustum_planes: Array[Plane] = (
-		_build_analytic_frustum_planes(active_camera, vp_vec)
-		if DisplayServer.get_name() == "headless"
-		else active_camera.get_frustum()
-	)
+	var frustum_planes: Array[Plane] = get_camera_frustum_planes(active_camera)
 	for plane: Plane in frustum_planes:
 		poly = _clip_poly_against_frustum_plane(poly, plane)
 		if poly.is_empty():
@@ -1644,6 +1858,7 @@ func _apply_mirror_config() -> void:
 func _apply_shader_parameters(material: ShaderMaterial, viewport_texture: ViewportTexture) -> void:
 	material.set_shader_parameter(&"border_color", Pigments.COLORS[pigment])
 	material.set_shader_parameter(&"color", color)
+	material.set_shader_parameter(&"inactive_color", inactive_color)
 	material.set_shader_parameter(&"distortion_texture", distortion_texture if use_distortion else null)
 	material.set_shader_parameter(&"distortion_strength", distortion if use_distortion else 0.0)
 	material.set_shader_parameter(&"mirror_texture_linear", viewport_texture if use_linear_filter else null)

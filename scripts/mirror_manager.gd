@@ -1,8 +1,8 @@
 extends Node
 ## Coordinates all mirrors in the current scene.
-## Figures out which mirrors can see each other, sets up nested reflection cameras
-## with additive RYB pigment mixing, and schedules viewport updates so reflections
-## never flicker.
+## Gates off-screen, back-facing, occluded, and beyond-opaque-distance mirrors first,
+## builds reflection chains only from visible outer mirrors, and schedules nested
+## reflection cameras with additive RYB pigment mixing.
 
 ## Project setting (Project Settings > Lookey > Mirrors) that picks how many mirrors deep nested
 ## mirrors are drawn. 1 draws no nested mirrors, 2 draws a mirror inside a mirror, 3 draws one more level, and so on.
@@ -55,7 +55,8 @@ var render_depth: int = DEFAULT_RENDER_DEPTH:
 var _mirrors: Array[Mirror3D] = []
 var _chains_by_outer: Dictionary[Mirror3D, Array] = {}
 var _last_process_frame: int = -1
-var _last_graph_physics_frame: int = -1
+var _chains_built_process_frame: int = -1
+var _chains_built_physics_frame: int = -1
 var _tree_connected: bool = false
 
 
@@ -135,51 +136,115 @@ func step_frame(delta: float) -> void:
 ## Forces an immediate rebuild of mirror cameras, reflection chains, and viewport states.
 ## Useful in tests or when mirrors move or change pigment mid-frame.
 func refresh_now() -> void:
-	_last_process_frame = -1
-	_last_graph_physics_frame = -1
+	for m: Mirror3D in _mirrors:
+		if m != null and is_instance_valid(m):
+			m._time_update_dirty = true
+	_invalidate_frame_cache()
 	_update_all_mirrors(0.0)
 
 
 ## Returns all valid reflection chains ending at outer_mirror (from 1-bounce up to the chain depth).
-## Each chain is ordered from innermost mirror to outer_mirror: [M_1, ..., outer_mirror].
+## Returns [] when outer_mirror is deactivated by distance, back-face, frustum, or obstacle gates.
 func get_chains_for_outer_mirror(outer_mirror: Mirror3D) -> Array:
 	if outer_mirror == null or not is_instance_valid(outer_mirror):
 		return []
 
+	var proc_frame: int = Engine.get_process_frames()
 	var phys_frame: int = Engine.get_physics_frames()
-	# Only rebuild chains from physics if _process has not already updated chains recently,
-	# and NEVER run _schedule_viewports or mutate timers from physics.
-	if not _chains_by_outer.has(outer_mirror) or (_last_process_frame < 0 and phys_frame != _last_graph_physics_frame):
+	# Rebuild chains from physics only when neither _process nor physics has built chains yet this frame,
+	# and never mutate viewport update timers from physics.
+	if _chains_built_process_frame != proc_frame and _chains_built_physics_frame != phys_frame:
 		_rebuild_chains_for_physics()
-		_last_graph_physics_frame = phys_frame
+		_chains_built_physics_frame = phys_frame
 
-	return _chains_by_outer.get(outer_mirror, [[outer_mirror]])
+	return _chains_by_outer.get(outer_mirror, [])
 
 
 func _invalidate_frame_cache() -> void:
 	_last_process_frame = -1
-	_last_graph_physics_frame = -1
+	_chains_built_process_frame = -1
+	_chains_built_physics_frame = -1
 
 
 func _rebuild_chains_for_physics() -> void:
 	_prune_invalid_mirrors()
-	var active_mirrors: Array[Mirror3D] = []
+	var visible_outers: Array[Mirror3D] = []
+	var candidate_inners: Array[Mirror3D] = []
 	for mirror: Mirror3D in _mirrors:
-		if mirror.prepare_camera_only():
-			active_mirrors.append(mirror)
-	_rebuild_reflection_chains(active_mirrors)
+		var active_camera: Camera3D = mirror.prepare_base_state()
+		if mirror.is_visible_in_tree() and mirror._mirror_quad != null:
+			candidate_inners.append(mirror)
+		var gate: Dictionary = _evaluate_outer_gate(mirror, active_camera)
+		if bool(gate["visible"]) and mirror.prepare_camera_only():
+			visible_outers.append(mirror)
+	_rebuild_reflection_chains(visible_outers, candidate_inners)
 
 
 func _update_all_mirrors(delta: float) -> void:
 	_prune_invalid_mirrors()
 
-	var active_mirrors: Array[Mirror3D] = []
-	for mirror: Mirror3D in _mirrors:
-		if mirror.prepare_frame(delta):
-			active_mirrors.append(mirror)
+	var visible_outers: Array[Mirror3D] = []
+	var candidate_inners: Array[Mirror3D] = []
+	var outer_distances: Dictionary[Mirror3D, float] = {}
 
-	_rebuild_reflection_chains(active_mirrors)
-	_schedule_viewports(active_mirrors)
+	for mirror: Mirror3D in _mirrors:
+		var active_camera: Camera3D = mirror.prepare_base_state()
+		if mirror.is_visible_in_tree() and mirror._mirror_quad != null:
+			candidate_inners.append(mirror)
+		var gate: Dictionary = _evaluate_outer_gate(mirror, active_camera)
+		var dist_to_glass: float = float(gate["distance_to_glass"])
+		if bool(gate["visible"]):
+			if mirror.prepare_direct_frame(delta, active_camera, dist_to_glass):
+				visible_outers.append(mirror)
+				outer_distances[mirror] = dist_to_glass
+			else:
+				mirror.set_direct_viewport_active(false, false, dist_to_glass, true)
+		else:
+			mirror.set_direct_viewport_active(
+				false,
+				false,
+				dist_to_glass,
+				bool(gate["force_opaque"])
+			)
+
+	_rebuild_reflection_chains(visible_outers, candidate_inners)
+	_chains_built_process_frame = Engine.get_process_frames()
+	_chains_built_physics_frame = Engine.get_physics_frames()
+	_schedule_viewports(visible_outers, outer_distances)
+
+
+## Evaluates outer-mirror visibility gates in cheapest-first order:
+## 1) tree visibility + non-degenerate plane + activation distance,
+## 2) front-face + exact quad-in-frustum (unless always_active is enabled),
+## 3) real-world obstacle sightline.
+func _evaluate_outer_gate(mirror: Mirror3D, active_camera: Camera3D) -> Dictionary:
+	if (
+		mirror == null
+		or not mirror.is_visible_in_tree()
+		or mirror._mirror_quad == null
+		or not is_instance_valid(active_camera)
+	):
+		return {"visible": false, "distance_to_glass": 0.0, "force_opaque": true}
+
+	var observer_pos: Vector3 = mirror.get_observer_position(active_camera)
+	var signed_distance: float = (observer_pos - mirror.get_mirror_origin()).dot(mirror.get_mirror_normal())
+	var distance_to_glass: float = mirror.get_distance_to_glass(observer_pos)
+
+	if absf(signed_distance) <= Mirror3D.MIN_PLANE_DISTANCE:
+		return {"visible": false, "distance_to_glass": distance_to_glass, "force_opaque": true}
+	if not mirror.is_within_activation_distance(distance_to_glass):
+		return {"visible": false, "distance_to_glass": distance_to_glass, "force_opaque": true}
+
+	if not mirror.always_active:
+		if signed_distance <= Mirror3D.MIN_PLANE_DISTANCE:
+			return {"visible": false, "distance_to_glass": distance_to_glass, "force_opaque": true}
+		if not mirror.is_quad_in_camera_frustum(active_camera):
+			return {"visible": false, "distance_to_glass": distance_to_glass, "force_opaque": false}
+
+	if not _has_unoccluded_sightline_to_mirror(active_camera.global_position, mirror):
+		return {"visible": false, "distance_to_glass": distance_to_glass, "force_opaque": false}
+
+	return {"visible": true, "distance_to_glass": distance_to_glass, "force_opaque": false}
 
 
 func _prune_invalid_mirrors() -> void:
@@ -191,10 +256,13 @@ func _prune_invalid_mirrors() -> void:
 		idx -= 1
 
 
-func _rebuild_reflection_chains(active_mirrors: Array[Mirror3D]) -> void:
+func _rebuild_reflection_chains(
+	visible_outers: Array[Mirror3D],
+	candidate_inners: Array[Mirror3D]
+) -> void:
 	_chains_by_outer.clear()
 
-	for outer: Mirror3D in active_mirrors:
+	for outer: Mirror3D in visible_outers:
 		var chains: Array = []
 		var single_chain: Array[Mirror3D] = [outer]
 		chains.append(single_chain)
@@ -204,20 +272,20 @@ func _rebuild_reflection_chains(active_mirrors: Array[Mirror3D]) -> void:
 			_chains_by_outer[outer] = chains
 			continue
 
-		var cam_pos: Vector3 = cam.global_position
+		var obs_pos: Vector3 = outer.get_observer_position(cam)
 
 		# Longer chains: [inner, ..., outer]. Each chain extends a valid chain one size shorter
 		# by putting one more mirror in front of its innermost mirror.
 		var shorter_chains: Array = [chains[0]]
-		for chain_size: int in range(2, _get_chain_depth() + 1):
+		for _chain_size: int in range(2, _get_chain_depth() + 1):
 			var longer_chains: Array = []
 			for existing: Array in shorter_chains:
-				for innermost: Mirror3D in active_mirrors:
+				for innermost: Mirror3D in candidate_inners:
 					if innermost == existing[0]:
 						continue
 					var chain: Array[Mirror3D] = [innermost]
 					chain.append_array(existing)
-					if _is_chain_geometrically_valid(chain, cam_pos):
+					if _is_chain_geometrically_valid(chain, obs_pos):
 						longer_chains.append(chain)
 			chains.append_array(longer_chains)
 			shorter_chains = longer_chains
@@ -230,28 +298,31 @@ func _get_chain_depth() -> int:
 	return maxi(render_depth, MIN_LINK_DEPTH)
 
 
-func _schedule_viewports(active_mirrors: Array[Mirror3D]) -> void:
-	# Most centered outer mirrors first, so their views win when a mirror runs out of slots.
+func _schedule_viewports(
+	visible_outers: Array[Mirror3D],
+	outer_distances: Dictionary[Mirror3D, float]
+) -> void:
 	var visible_outer_set: Dictionary[Mirror3D, bool] = {}
-	var visible_outers: Array[Mirror3D] = []
-	for outer: Mirror3D in active_mirrors:
-		if _is_mirror_visible_to_player(outer):
-			visible_outers.append(outer)
-			visible_outer_set[outer] = true
-	visible_outers.sort_custom(func(a: Mirror3D, b: Mirror3D) -> bool:
+	var sorted_outers: Array[Mirror3D] = visible_outers.duplicate()
+	for outer: Mirror3D in sorted_outers:
+		visible_outer_set[outer] = true
+	# Most centered outer mirrors first, so their views win when a mirror runs out of slots.
+	sorted_outers.sort_custom(func(a: Mirror3D, b: Mirror3D) -> bool:
 		return _get_outer_mirror_view_alignment(a) > _get_outer_mirror_view_alignment(b)
 	)
 
-	# One reflected view per chain [inner, ..., outer] that reaches the player through a visible outer mirror,
+	# One reflected view per chain [inner, ..., outer] whose reflection is inside the player's frustum,
 	# up to render_depth mirrors deep. Shorter chains are listed first so they win slots over longer ones.
 	var keys_by_mirror: Dictionary[Mirror3D, PackedStringArray] = {}
 	var chains_by_mirror: Dictionary[Mirror3D, Array] = {}
 	# Views that must also draw other mirrors' glass, because a longer chain is seen through them.
 	var nested_keys_by_mirror: Dictionary[Mirror3D, PackedStringArray] = {}
 	for chain_size: int in range(2, render_depth + 1):
-		for outer: Mirror3D in visible_outers:
+		for outer: Mirror3D in sorted_outers:
 			for chain: Array in _chains_by_outer.get(outer, []):
 				if chain.size() != chain_size:
+					continue
+				if not _is_chain_reflection_in_player_frustum(chain):
 					continue
 				var inner_m: Mirror3D = chain[0]
 				if not keys_by_mirror.has(inner_m):
@@ -267,11 +338,12 @@ func _schedule_viewports(active_mirrors: Array[Mirror3D]) -> void:
 						Mirror3D.reflected_view_key(_get_view_path(chain.slice(1)))
 					)
 
-	# Fast path 0: No visible outer mirror reflects another mirror right now.
+	# Fast path: no visible outer mirror shows an on-screen nested mirror right now.
 	if keys_by_mirror.is_empty():
-		for m: Mirror3D in active_mirrors:
-			m.freeze_reflected_view(true)
-			m.set_direct_viewport_active(visible_outer_set.has(m))
+		for m: Mirror3D in _mirrors:
+			m.freeze_reflected_view(false)
+		for outer: Mirror3D in sorted_outers:
+			outer.set_direct_viewport_active(true, false, outer_distances.get(outer, -1.0), false)
 		return
 
 	var slots_by_mirror: Dictionary[Mirror3D, PackedInt32Array] = {}
@@ -294,17 +366,30 @@ func _schedule_viewports(active_mirrors: Array[Mirror3D]) -> void:
 				var chain: Array = chains[i]
 				if chain.size() != chain_size or slots[i] < 0:
 					continue
-				if _configure_chain_view(m, chain, slots[i], nested_keys_by_mirror.get(m, PackedStringArray()), keys[i]):
+				if _configure_chain_view(
+					m,
+					chain,
+					slots[i],
+					nested_keys_by_mirror.get(m, PackedStringArray()),
+					keys[i],
+					visible_outer_set
+				):
 					used_slots_by_mirror[m][slots[i]] = true
 
-	for m: Mirror3D in active_mirrors:
+	for m: Mirror3D in _mirrors:
 		if used_slots_by_mirror.has(m):
+			var any_used: bool = false
 			for slot: int in Mirror3D.MAX_REFLECTED_VIEWS:
-				if not used_slots_by_mirror[m][slot]:
+				if used_slots_by_mirror[m][slot]:
+					any_used = true
+				else:
 					m.release_reflected_slot(slot)
+			if not any_used:
+				m.freeze_reflected_view(false)
 		else:
-			m.freeze_reflected_view(true)
-		m.set_direct_viewport_active(visible_outer_set.has(m))
+			m.freeze_reflected_view(false)
+		if visible_outer_set.has(m):
+			m.set_direct_viewport_active(true, false, outer_distances.get(m, -1.0), false)
 
 
 ## Returns the mirrors a reflected view of chain[0] is drawn through, outer mirror first:
@@ -323,7 +408,8 @@ func _configure_chain_view(
 	chain: Array,
 	slot: int,
 	nested_keys: PackedStringArray,
-	key: String
+	key: String,
+	visible_outer_set: Dictionary[Mirror3D, bool]
 ) -> bool:
 	var observer_pos: Vector3
 	if chain.size() == 2:
@@ -336,27 +422,27 @@ func _configure_chain_view(
 		if parent_camera == null:
 			return false
 		observer_pos = parent_camera.global_position
+
+	var dist_to_glass: float = inner_m.get_distance_to_glass(observer_pos)
+	if not visible_outer_set.has(inner_m):
+		var outer_cam: Camera3D = (chain[chain.size() - 1] as Mirror3D)._get_active_camera()
+		if is_instance_valid(outer_cam):
+			inner_m.update_reflected_resolution_for_camera(outer_cam, dist_to_glass)
+
+	var within_range: bool = inner_m.is_within_activation_distance(dist_to_glass)
 	var mixed_pigment: Pigments.Pigment = Pigments.mix_mirror_chain_pigment(chain)
 	var mixed_mask: int = Pigments.compute_mirror_cull_mask(
 		mixed_pigment,
 		inner_m.mirror_type == Mirror3D.MirrorType.REVEAL
 	)
-	inner_m.configure_reflected_view(observer_pos, mixed_mask, nested_keys.has(key), mixed_pigment, slot)
+	inner_m.configure_reflected_view(
+		observer_pos,
+		mixed_mask,
+		within_range and nested_keys.has(key),
+		mixed_pigment,
+		slot
+	)
 	return true
-
-
-func _is_mirror_visible_to_player(mirror: Mirror3D) -> bool:
-	if mirror == null or mirror._mirror_quad == null:
-		return false
-	var cam: Camera3D = mirror._get_active_camera()
-	if not is_instance_valid(cam):
-		return true
-	if not mirror.always_active:
-		var half := Vector3(mirror.size.x * 0.5, mirror.size.y * 0.5, 0.05)
-		var world_aabb: AABB = mirror._mirror_quad.global_transform * AABB(-half, half * 2.0)
-		if not _is_aabb_in_frustum(world_aabb, cam.get_frustum()):
-			return false
-	return _has_unoccluded_sightline_to_mirror(cam.global_position, mirror)
 
 
 func _has_unoccluded_sightline_to_mirror(observer_pos: Vector3, mirror: Mirror3D) -> bool:
@@ -391,37 +477,33 @@ func _has_unoccluded_sightline_to_mirror(observer_pos: Vector3, mirror: Mirror3D
 	return false
 
 
-func _is_nested_mirror_in_player_frustum(inner_mirror: Mirror3D, outer_mirror: Mirror3D) -> bool:
-	if inner_mirror == null or outer_mirror == null:
-		return false
-	if outer_mirror.always_active:
+## Returns true when chain[0]'s reflected glass across chain[1..k-1] lies inside the outer mirror's player frustum.
+func _is_chain_reflection_in_player_frustum(chain: Array) -> bool:
+	var count: int = chain.size()
+	if count < 2:
 		return true
-	var cam: Camera3D = outer_mirror._get_active_camera()
+	var outer: Mirror3D = chain[count - 1] as Mirror3D
+	if outer == null:
+		return false
+	if outer.always_active:
+		return true
+	var cam: Camera3D = outer._get_active_camera()
 	if not is_instance_valid(cam):
 		return true
-	var corners: PackedVector3Array = _get_mirror_quad_corners(inner_mirror)
-	if corners.is_empty():
+	var poly: PackedVector3Array = _get_mirror_quad_corners(chain[0] as Mirror3D)
+	if poly.is_empty():
 		return false
-	var reflected_aabb := AABB()
-	var first: bool = true
-	for pt: Vector3 in corners:
-		var r_pt: Vector3 = outer_mirror.reflect_point(pt)
-		if first:
-			reflected_aabb = AABB(r_pt, Vector3.ZERO)
-			first = false
-		else:
-			reflected_aabb = reflected_aabb.expand(r_pt)
-	return _is_aabb_in_frustum(reflected_aabb, cam.get_frustum())
-
-
-func _is_aabb_in_frustum(world_aabb: AABB, planes: Array[Plane]) -> bool:
-	for plane: Plane in planes:
-		var negative := Vector3(
-			world_aabb.position.x if plane.normal.x >= 0.0 else world_aabb.end.x,
-			world_aabb.position.y if plane.normal.y >= 0.0 else world_aabb.end.y,
-			world_aabb.position.z if plane.normal.z >= 0.0 else world_aabb.end.z
-		)
-		if plane.distance_to(negative) > 0.0:
+	for j: int in range(1, count):
+		var m: Mirror3D = chain[j] as Mirror3D
+		var min_dist: float = maxf(m.cull_near, 0.01)
+		poly = _clip_polygon_to_plane(poly, m.get_mirror_origin(), m.get_mirror_normal(), min_dist)
+		if poly.is_empty():
+			return false
+		for p_idx: int in poly.size():
+			poly[p_idx] = m.reflect_point(poly[p_idx])
+	for plane: Plane in outer.get_camera_frustum_planes(cam):
+		poly = outer._clip_poly_against_frustum_plane(poly, plane)
+		if poly.is_empty():
 			return false
 	return true
 
@@ -441,28 +523,31 @@ func _get_reflected_observer_for_outer(outer: Mirror3D) -> Vector3:
 		return outer._mirror_camera.global_position
 	var cam: Camera3D = outer._get_active_camera()
 	if is_instance_valid(cam):
-		return outer.reflect_point(cam.global_position)
+		return outer.reflect_point(outer.get_observer_position(cam))
 	return outer.get_mirror_origin()
 
 
 ## Checks whether light from chain[0] can bounce sequentially through chain[1..k-1]
-## and reach player_cam_pos across each mirror's reflecting front face without rendered occlusion.
-func _is_chain_geometrically_valid(chain: Array[Mirror3D], player_cam_pos: Vector3) -> bool:
+## and reach observer_pos across each mirror's reflecting front face without rendered occlusion.
+func _is_chain_geometrically_valid(chain: Array[Mirror3D], observer_pos: Vector3) -> bool:
 	var count: int = chain.size()
 	if count < 2:
 		return true
 
 	# 1. Compute unfolded observer positions from outermost mirror down to innermost mirror,
-	# requiring every bounce to face the mirror's reflecting front side.
+	# requiring every bounce to face the mirror's reflecting front side and every mirror we look
+	# through (chain[1..k-1]) to be within its unfolded activation distance.
 	var observers: Array[Vector3] = []
 	observers.resize(count)
-	observers[count - 1] = player_cam_pos
+	observers[count - 1] = observer_pos
 
 	var idx: int = count - 1
 	while idx >= 1:
 		var m: Mirror3D = chain[idx]
 		var dist_to_plane: float = (observers[idx] - m.get_mirror_origin()).dot(m.get_mirror_normal())
 		if dist_to_plane <= PLANE_EPSILON:
+			return false
+		if not m.is_within_activation_distance(m.get_distance_to_glass(observers[idx])):
 			return false
 		observers[idx - 1] = m.reflect_point(observers[idx])
 		idx -= 1
@@ -682,4 +767,3 @@ func _projected_polygon_overlaps_quad(
 		and max_y >= -half.y
 		and min_y <= half.y
 	)
-

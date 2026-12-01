@@ -2481,6 +2481,343 @@ func test_tutorial_world_scene_blocks_mirrors_through_closed_door_and_walls() ->
 	root.queue_free()
 
 
+func test_default_mirror_deactivates_off_screen_and_back_face_then_resumes() -> void:
+	var hh_packed: PackedScene = load("res://entities/mirror/mirror_hh.tscn")
+	var hh_instance: Mirror3D = hh_packed.instantiate() as Mirror3D
+	var hh_vp: SubViewport = hh_instance.get_node("Viewport") as SubViewport
+	assert_int(hh_vp.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+	hh_instance.free()
+
+	var root := Node3D.new()
+	add_child(root)
+
+	var player: CharacterBody3D = PLAYER_SCENE.instantiate()
+	player.name = "Player"
+	root.add_child(player)
+	player.global_position = Vector3(0.0, 0.0, -2.0)
+	player.rotation = Vector3.ZERO
+	var player_cam: Camera3D = player.get_node("CamHolder/Camera3D") as Camera3D
+	player_cam.make_current()
+
+	var hidden: PigmentEntity = _spawn_object(root, Pigments.Pigment.BLUE, true, Vector3(0.0, 1.2, 0.5))
+	var mirror: Mirror3D = MIRROR_SCENE.instantiate()
+	mirror.name = "DefaultMirror"
+	mirror.pigment = Pigments.Pigment.BLUE
+	mirror.mirror_type = Mirror3D.MirrorType.REVEAL
+	mirror.size = Vector2(3.0, 2.5)
+	root.add_child(mirror)
+	_place_mirror_glass(mirror, Vector3(0.0, 1.5, 3.0), Vector3(0.0, PI, 0.0))
+
+	# Fresh mirror defaults to always_active == false and starts paused with solid inactive_color (mix 0.0).
+	assert_bool(mirror.always_active).is_false()
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+	assert_float(float(mirror._shader_material.get_shader_parameter(&"reflection_mix"))).is_equal_approx(0.0, 1e-4)
+
+	var interaction: Node = mirror.get_node("Interaction")
+	interaction._refresh_tracked_entities()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	# 1. Looking directly at the mirror within fade_start_distance: active viewport, mix 1.0, entity linked.
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	assert_float(float(mirror._shader_material.get_shader_parameter(&"reflection_mix"))).is_equal_approx(1.0, 1e-4)
+	assert_bool(MirrorManager.get_chains_for_outer_mirror(mirror).is_empty()).is_false()
+	assert_bool(hidden.is_linked()).is_true()
+	assert_bool(hidden.is_collidable()).is_true()
+
+	# 2. Looking 180 degrees away (off-screen): viewport pauses, chains clear, entity unlinks immediately.
+	player.rotation.y = PI
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+	assert_bool(MirrorManager.get_chains_for_outer_mirror(mirror).is_empty()).is_true()
+	assert_bool(hidden.is_linked()).is_false()
+	assert_bool(hidden.is_collidable()).is_false()
+
+	# 3. Standing behind the mirror's opaque back face (z = 5.0 facing -Z toward z = 3.0):
+	# viewport stays paused and reflection_mix drops to 0.0 (opaque inactive_color).
+	player.global_position = Vector3(0.0, 0.0, 5.0)
+	player.rotation.y = PI
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+	assert_float(float(mirror._shader_material.get_shader_parameter(&"reflection_mix"))).is_equal_approx(0.0, 1e-4)
+	assert_bool(hidden.is_linked()).is_false()
+
+	# 4. Returning in front of the mirror even with throttled max_fps renders an immediate fresh frame on re-entry,
+	# then throttles subsequent ticks while keeping hidden linked.
+	mirror.max_fps = 5.0
+	MirrorManager.refresh_now()
+	await get_tree().process_frame
+	# Mirror is still behind-view / paused here; now step back in front without calling refresh_now()
+	# so natural _process re-entry triggers an immediate fresh frame despite max_fps = 5.0.
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+	player.global_position = Vector3(0.0, 0.0, -2.0)
+	player.rotation.y = 0.0
+	await get_tree().process_frame
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	assert_float(float(mirror._shader_material.get_shader_parameter(&"reflection_mix"))).is_equal_approx(1.0, 1e-4)
+	# And explicit refresh_now() on the same frame never cancels that scheduled update.
+	MirrorManager.refresh_now()
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	await _wait_for_link_eval(interaction)
+	assert_bool(hidden.is_linked()).is_true()
+	assert_bool(hidden.is_collidable()).is_true()
+
+	root.queue_free()
+
+
+func test_activation_distance_fades_to_inactive_color_and_gates_linking_and_inspector() -> void:
+	var root := await _build_link_scene()
+	var player: CharacterBody3D = root.get_node("Player")
+	var mirror: Mirror3D = root.get_node("Mirror")
+	var hidden: PigmentEntity = root.get_node("Hidden")
+	var interaction: Node = mirror.get_node("Interaction")
+	(root.get_node("Front") as Node3D).global_position = Vector3(40.0, 1.0, 0.0)
+
+	mirror.always_active = false
+	mirror.pigment = Pigments.Pigment.BLUE
+	mirror.mirror_type = Mirror3D.MirrorType.REVEAL
+	mirror.use_activation_distance = true
+	mirror.fade_start_distance = 10.0
+	mirror.opaque_distance = 20.0
+	var custom_inactive := Color(0.18, 0.22, 0.31, 1.0)
+	mirror.inactive_color = custom_inactive
+	mirror._apply_pigment()
+	hidden.pigment = Pigments.Pigment.BLUE
+	hidden.hidden_entity = true
+	hidden._apply_layers_and_material()
+	hidden._update_real_world_collider()
+
+	# Alias compatibility: freeze_distance forwards get/set to opaque_distance.
+	assert_float(mirror.freeze_distance).is_equal_approx(20.0, 1e-4)
+	mirror.freeze_distance = 18.0
+	assert_float(mirror.opaque_distance).is_equal_approx(18.0, 1e-4)
+	mirror.opaque_distance = 20.0
+
+	# Curve checks across [close, fade_start, midpoint, opaque_distance, beyond].
+	assert_float(mirror.compute_reflection_mix(5.0)).is_equal_approx(1.0, 1e-4)
+	assert_float(mirror.compute_reflection_mix(10.0)).is_equal_approx(1.0, 1e-4)
+	assert_float(mirror.compute_reflection_mix(15.0)).is_equal_approx(0.5, 1e-3)
+	assert_float(mirror.compute_reflection_mix(20.0)).is_equal_approx(0.0, 1e-4)
+	assert_float(mirror.compute_reflection_mix(25.0)).is_equal_approx(0.0, 1e-4)
+
+	# Mid-fade position (mirror glass at z = 3.0, player at z = -12.0 -> ~15.0 m to glass):
+	# reflection stays live, crossfading smoothly toward custom_inactive, and keeps linking.
+	player.global_position = Vector3(0.0, 0.0, -12.0)
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	var mid_mix: float = float(mirror._shader_material.get_shader_parameter(&"reflection_mix"))
+	assert_float(mid_mix).is_greater(0.1)
+	assert_float(mid_mix).is_less(0.9)
+	assert_that(mirror._shader_material.get_shader_parameter(&"inactive_color")).is_equal(custom_inactive)
+	assert_bool(hidden.is_linked()).is_true()
+
+	# Beyond opaque_distance (player at z = -19.0 -> ~22.0 m >= 20.0 m):
+	# mirror becomes 100% opaque (mix 0.0), pauses Viewport, clears chains, and unlinks hidden.
+	player.global_position = Vector3(0.0, 0.0, -19.0)
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+	assert_float(float(mirror._shader_material.get_shader_parameter(&"reflection_mix"))).is_equal_approx(0.0, 1e-4)
+	assert_bool(MirrorManager.get_chains_for_outer_mirror(mirror).is_empty()).is_true()
+	assert_bool(hidden.is_linked()).is_false()
+	assert_bool(hidden.is_collidable()).is_false()
+
+	# Disabling use_activation_distance keeps the mirror active and linking even beyond opaque_distance,
+	# and marks fade_start_distance / opaque_distance / inactive_color read-only in the Inspector.
+	mirror.use_activation_distance = false
+	for prop_name: String in ["fade_start_distance", "opaque_distance", "inactive_color"]:
+		var prop_dict := {"name": prop_name, "usage": PROPERTY_USAGE_DEFAULT}
+		mirror._validate_property(prop_dict)
+		assert_bool((int(prop_dict["usage"]) & PROPERTY_USAGE_READ_ONLY) != 0).is_true()
+
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(interaction)
+	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	assert_float(float(mirror._shader_material.get_shader_parameter(&"reflection_mix"))).is_equal_approx(1.0, 1e-4)
+	assert_bool(hidden.is_linked()).is_true()
+
+	root.queue_free()
+
+
+func test_nested_mirror_frustum_culling_and_unfolded_opaque_distance() -> void:
+	var root := Node3D.new()
+	add_child(root)
+
+	var player: CharacterBody3D = PLAYER_SCENE.instantiate()
+	player.name = "Player"
+	root.add_child(player)
+	player.global_position = Vector3(0.0, 0.0, -2.0)
+	player.rotation = Vector3.ZERO
+	var player_cam: Camera3D = player.get_node("CamHolder/Camera3D") as Camera3D
+	player_cam.make_current()
+
+	# Blue outer mirror in front of the player (z = 2.0, facing -Z), default always_active = false.
+	var outer_mirror: Mirror3D = MIRROR_SCENE.instantiate()
+	outer_mirror.name = "OuterMirror"
+	outer_mirror.pigment = Pigments.Pigment.BLUE
+	outer_mirror.mirror_type = Mirror3D.MirrorType.REVEAL
+	outer_mirror.size = Vector2(2.0, 3.0)
+	root.add_child(outer_mirror)
+	_place_mirror_glass(outer_mirror, Vector3(0.0, 1.7, 2.0), Vector3(0.0, PI, 0.0))
+
+	# Yellow inner mirror behind the player (z = -4.0, facing +Z toward OuterMirror), default always_active = false.
+	var inner_mirror: Mirror3D = MIRROR_SCENE.instantiate()
+	inner_mirror.name = "InnerMirror"
+	inner_mirror.pigment = Pigments.Pigment.YELLOW
+	inner_mirror.mirror_type = Mirror3D.MirrorType.REVEAL
+	inner_mirror.size = Vector2(2.0, 2.5)
+	root.add_child(inner_mirror)
+	_place_mirror_glass(inner_mirror, Vector3(1.4, 1.7, -4.0), Vector3.ZERO)
+
+	# Green hidden object placed off-axis at (2.8, 1.7, 1.0) so it cannot bounce directly off OuterMirror
+	# (x in [-1, 1]) and links strictly via the 2-bounce [InnerMirror, OuterMirror] -> Green path.
+	var green_hidden: PigmentEntity = _spawn_object(root, Pigments.Pigment.GREEN, true, Vector3(2.8, 1.7, 1.0))
+
+	var outer_inter: Node = outer_mirror.get_node("Interaction")
+	var inner_inter: Node = inner_mirror.get_node("Interaction")
+	outer_inter._refresh_tracked_entities()
+	inner_inter._refresh_tracked_entities()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	# 1. On-screen nested view: InnerMirror is behind the player so its direct Viewport stays UPDATE_DISABLED,
+	# while its ReflectedViewport inside OuterMirror is on-screen and UPDATE_ALWAYS, linking green_hidden!
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(outer_inter)
+	assert_int(outer_mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	assert_int(inner_mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+	var view_key: String = Mirror3D.reflected_view_key([outer_mirror])
+	var slot: int = inner_mirror.get_reflected_slot(view_key)
+	assert_int(slot).is_greater_equal(0)
+	assert_int(inner_mirror._reflected_viewports[slot].render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	var mixes: PackedFloat32Array = inner_mirror._reflected_shader_material.get_shader_parameter(&"reflected_mixes")
+	assert_float(mixes[slot]).is_equal_approx(1.0, 1e-4)
+	assert_bool(green_hidden.is_linked()).is_true()
+	assert_bool(green_hidden.is_affected()).is_true()
+
+	# 2. Widen OuterMirror and slide InnerMirror to x = -16.0 (reflected to z = 8.0, x in [-17, -15], outside
+	# the 70-deg 16:9 horizontal frustum [-12.45, +12.45] from z = -2.0 while OuterMirror stays centered on screen):
+	# InnerMirror allocates no reflected slot and pauses all ReflectedViewports!
+	outer_mirror.size = Vector2(40.0, 3.0)
+	_place_mirror_glass(inner_mirror, Vector3(-16.0, 1.7, -4.0), Vector3.ZERO)
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	assert_int(outer_mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	assert_int(inner_mirror.get_reflected_slot(view_key)).is_equal(-1)
+	for rvp: SubViewport in inner_mirror._reflected_viewports:
+		assert_int(rvp.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+
+	# 3. Restore InnerMirror to (1.4, 1.7, -4.0) (unfolded distance ~10.01 m from OuterMirror's reflected observer
+	# at z = 6.0) and set InnerMirror.opaque_distance = 8.0 m (< 10.01 m):
+	# InnerMirror keeps its slot opaque (reflected_mixes[slot] == 0.0, mixed Green border) with ReflectedViewport
+	# paused (UPDATE_DISABLED) and unlinks green_hidden!
+	outer_mirror.size = Vector2(2.0, 3.0)
+	_place_mirror_glass(inner_mirror, Vector3(1.4, 1.7, -4.0), Vector3.ZERO)
+	inner_mirror.fade_start_distance = 5.0
+	inner_mirror.opaque_distance = 8.0
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	await _wait_for_link_eval(outer_inter)
+	slot = inner_mirror.get_reflected_slot(view_key)
+	assert_int(slot).is_greater_equal(0)
+	assert_int(inner_mirror._reflected_viewports[slot].render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+	assert_that(inner_mirror.get_rendering_reflected_camera(view_key)).is_null()
+	mixes = inner_mirror._reflected_shader_material.get_shader_parameter(&"reflected_mixes")
+	assert_float(mixes[slot]).is_equal_approx(0.0, 1e-4)
+	assert_that(_reflected_border_color(inner_mirror, slot)).is_equal(Pigments.COLORS[Pigments.Pigment.GREEN])
+	assert_bool(green_hidden.is_linked()).is_false()
+	assert_bool(green_hidden.is_collidable()).is_false()
+
+	root.queue_free()
+
+
+func test_mirror_preset_capture_default_parity_validation_and_apply() -> void:
+	var fresh_mirror: Mirror3D = MIRROR_SCENE.instantiate()
+	var captured: MirrorPreset = MirrorPreset.capture(fresh_mirror)
+	var stock: MirrorPreset = load("res://entities/mirror/presets/default.tres") as MirrorPreset
+	assert_that(stock).is_not_null()
+	assert_bool(captured.missing_keys().is_empty()).is_true()
+	assert_bool(stock.missing_keys().is_empty()).is_true()
+
+	for excluded: String in ["pigment", "mirror_type", "cull_mask", "size"]:
+		assert_bool(MirrorPreset.mirrored_names().has(excluded)).is_false()
+
+	for key: String in MirrorPreset.mirrored_names():
+		assert_that(captured.get(key)).is_equal(stock.get(key))
+
+	# Empty category "Mirror type" must be pruned from MirrorPreset's Inspector layout,
+	# and read-only flags must track discrete boolean toggles.
+	var prop_by_name: Dictionary = {}
+	for prop: Dictionary in captured.get_property_list():
+		prop_by_name[String(prop["name"])] = prop
+	assert_bool(prop_by_name.has("Mirror type")).is_false()
+	assert_bool(prop_by_name.has("Cull")).is_true()
+	assert_bool(prop_by_name.has("Activation")).is_true()
+
+	var custom := MirrorPreset.new()
+	assert_bool(custom.missing_keys().is_empty()).is_true()
+	custom.set(&"use_activation_distance", false)
+	custom.set(&"dynamic_resolution", false)
+	custom.set(&"use_distortion", true)
+	var toggled_props: Dictionary = {}
+	for prop: Dictionary in custom.get_property_list():
+		toggled_props[String(prop["name"])] = int(prop["usage"])
+	assert_bool((int(toggled_props["opaque_distance"]) & PROPERTY_USAGE_READ_ONLY) != 0).is_true()
+	assert_bool((int(toggled_props["pixels_per_unit"]) & PROPERTY_USAGE_READ_ONLY) == 0).is_true()
+	assert_bool((int(toggled_props["distortion"]) & PROPERTY_USAGE_READ_ONLY) == 0).is_true()
+
+	# Apply custom preset onto a RED DISSOLVE mirror of custom size:
+	# all preset properties update while size, pigment, mirror_type, and derived cull_mask stay untouched.
+	custom.set(&"always_active", true)
+	custom.set(&"use_activation_distance", true)
+	custom.set(&"fade_start_distance", 14.0)
+	custom.set(&"opaque_distance", 32.0)
+	var preset_inactive := Color(0.25, 0.3, 0.35, 1.0)
+	custom.set(&"inactive_color", preset_inactive)
+	custom.set(&"pixels_per_unit", 256)
+	custom.set(&"max_fps", 30.0)
+	custom.set(&"distortion", 7.5)
+
+	fresh_mirror.pigment = Pigments.Pigment.RED
+	fresh_mirror.mirror_type = Mirror3D.MirrorType.DISSOLVE
+	fresh_mirror.size = Vector2(5.0, 1.25)
+	fresh_mirror._apply_pigment()
+	var expected_mask: int = fresh_mirror.cull_mask
+
+	custom.apply_to(fresh_mirror)
+	assert_bool(fresh_mirror.always_active).is_true()
+	assert_bool(fresh_mirror.use_activation_distance).is_true()
+	assert_float(fresh_mirror.fade_start_distance).is_equal_approx(14.0, 1e-4)
+	assert_float(fresh_mirror.opaque_distance).is_equal_approx(32.0, 1e-4)
+	assert_that(fresh_mirror.inactive_color).is_equal(preset_inactive)
+	assert_bool(fresh_mirror.dynamic_resolution).is_false()
+	assert_int(fresh_mirror.pixels_per_unit).is_equal(256)
+	assert_float(fresh_mirror.max_fps).is_equal_approx(30.0, 1e-4)
+	assert_bool(fresh_mirror.use_distortion).is_true()
+	assert_float(fresh_mirror.distortion).is_equal_approx(7.5, 1e-4)
+	assert_vector(fresh_mirror.size).is_equal(Vector2(5.0, 1.25))
+	assert_int(fresh_mirror.pigment).is_equal(Pigments.Pigment.RED)
+	assert_int(fresh_mirror.mirror_type).is_equal(Mirror3D.MirrorType.DISSOLVE)
+	assert_int(fresh_mirror.cull_mask).is_equal(expected_mask)
+
+	# Incomplete dictionary reports missing keys and refuses to apply partial changes.
+	var broken := MirrorPreset.new()
+	broken.set(&"values", {"always_active": false})
+	assert_bool(broken.missing_keys().is_empty()).is_false()
+
+	fresh_mirror.free()
+
+
 func _spawn_sized_object(
 	parent: Node,
 	node_name: String,

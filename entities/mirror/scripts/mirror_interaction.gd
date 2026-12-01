@@ -94,6 +94,9 @@ func _evaluate_entity(entity: PigmentEntity) -> void:
 
 	var candidate_chains: Array = MirrorManager.get_chains_for_outer_mirror(_mirror)
 	if candidate_chains.is_empty():
+		if MirrorManager._mirrors.has(_mirror):
+			_report_link_state(entity, false, [])
+			return
 		candidate_chains = [[_mirror]]
 
 	var valid_chains: Array = []
@@ -160,24 +163,28 @@ func _is_entity_eligible_for_chain(entity: PigmentEntity, chain: Array) -> bool:
 
 
 func _passes_outer_mirror_frame_gate() -> bool:
-	# A mirror the player cannot see, including one hidden in the scene or viewed from
-	# behind its opaque back, must not link or affect entities. The frustum check below
-	# is only a backup for a visible mirror whose on-screen notifier has not updated yet.
+	# A mirror the player cannot see — hidden in the scene, beyond Opaque Distance,
+	# viewed from behind its opaque back, or outside the player camera frustum —
+	# must not link or affect entities.
 	if not _mirror.is_visible_in_tree():
-		return false
-
-	if not is_mirror_visible and not _is_aabb_in_camera_frustum(_mirror_quad_aabb()):
 		return false
 
 	if not is_instance_valid(_mirror.player_cam):
 		return false
 
-	var cam_pos: Vector3 = _mirror.player_cam.global_position
-	if _mirror.global_position.distance_to(cam_pos) >= _mirror.freeze_distance:
+	var obs_pos: Vector3 = _mirror.get_observer_position(_mirror.player_cam)
+	if not _mirror.is_within_activation_distance(_mirror.get_distance_to_glass(obs_pos)):
 		return false
 
-	var front_dist: float = (cam_pos - _mirror.get_mirror_origin()).dot(_mirror.get_mirror_normal())
-	if front_dist <= SURFACE_EPSILON:
+	var cam_pos: Vector3 = _mirror.player_cam.global_position
+	var m_origin: Vector3 = _mirror.get_mirror_origin()
+	var m_normal: Vector3 = _mirror.get_mirror_normal()
+	if (obs_pos - m_origin).dot(m_normal) <= SURFACE_EPSILON:
+		return false
+	if (cam_pos - m_origin).dot(m_normal) <= SURFACE_EPSILON:
+		return false
+
+	if not _mirror.is_quad_in_camera_frustum(_mirror.player_cam):
 		return false
 
 	return true
@@ -192,12 +199,25 @@ func _passes_outer_mirror_gates(entity: PigmentEntity) -> bool:
 
 
 func _passes_chain_gates(entity: PigmentEntity, chain: Array) -> bool:
-	if chain.is_empty():
+	var count: int = chain.size()
+	if count == 0:
 		return false
 
-	var innermost: Mirror3D = chain[0]
+	var innermost: Mirror3D = chain[0] as Mirror3D
 	if innermost == null or not is_instance_valid(innermost):
 		return false
+
+	var obs_at_mirror: Vector3 = _mirror.get_observer_position(_mirror.player_cam)
+	var idx: int = count - 1
+	while idx >= 0:
+		var m: Mirror3D = chain[idx] as Mirror3D
+		if m == null or not is_instance_valid(m):
+			return false
+		if not m.is_within_activation_distance(m.get_distance_to_glass(obs_at_mirror)):
+			return false
+		if idx > 0:
+			obs_at_mirror = m.reflect_point(obs_at_mirror)
+		idx -= 1
 
 	var object_to_inner: float = entity.get_world_center().distance_to(
 		innermost.get_mirror_origin()
@@ -246,12 +266,14 @@ func _any_vertex_reflection_visible_along_chain(
 	)
 
 	var target_point: Vector3 = _mirror.player_cam.global_position
+	var frustum_planes: Array[Plane] = _mirror.get_camera_frustum_planes(_mirror.player_cam)
 	for world_vertex: Vector3 in entity.get_link_sample_points():
 		if _is_vertex_reflection_visible_along_chain(
 			space_state,
 			world_vertex,
 			chain,
 			target_point,
+			frustum_planes,
 			seg0_mask,
 			seg0_exclude,
 			mid_masks,
@@ -267,6 +289,7 @@ func _is_vertex_reflection_visible_along_chain(
 	world_vertex: Vector3,
 	chain: Array,
 	target_point: Vector3,
+	frustum_planes: Array[Plane],
 	seg0_mask: int,
 	seg0_exclude: Array,
 	mid_masks: PackedInt32Array,
@@ -322,6 +345,9 @@ func _is_vertex_reflection_visible_along_chain(
 		bounce_points[idx] = q
 		receiver_point = q
 		idx -= 1
+
+	if not _is_point_in_frustum(bounce_points[count - 1], frustum_planes):
+		return false
 
 	for i: int in range(count - 1):
 		var next_m: Mirror3D = chain[i + 1]
@@ -433,9 +459,9 @@ func _reflected_entity_aabb_for_chain(entity: PigmentEntity, chain: Array) -> AA
 func _is_aabb_in_camera_frustum(aabb: AABB) -> bool:
 	if not is_instance_valid(_mirror.player_cam):
 		return false
-	# Camera3D.get_frustum() normals point outward; a point is inside when
+	# Frustum plane normals point outward; a point is inside when
 	# distance_to(point) <= 0 for every plane.
-	var planes: Array[Plane] = _mirror.player_cam.get_frustum()
+	var planes: Array[Plane] = _mirror.get_camera_frustum_planes(_mirror.player_cam)
 	for plane: Plane in planes:
 		# n-vertex: AABB corner with the minimum signed distance (against the
 		# outward normal). If that corner is still outside, the AABB is out.
@@ -445,6 +471,13 @@ func _is_aabb_in_camera_frustum(aabb: AABB) -> bool:
 			aabb.position.z if plane.normal.z >= 0.0 else aabb.end.z
 		)
 		if plane.distance_to(negative) > 0.0:
+			return false
+	return true
+
+
+func _is_point_in_frustum(point: Vector3, planes: Array[Plane]) -> bool:
+	for plane: Plane in planes:
+		if plane.distance_to(point) > 0.0:
 			return false
 	return true
 

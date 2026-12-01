@@ -4,11 +4,7 @@
 [ext_resource type="Shader" uid="uid://bjf6fmae00yno" path="res://entities/mirror/shaders/mirror.gdshader" id="2_qi7e4"]
 [ext_resource type="Script" uid="uid://gsfxoarxvdrm" path="res://entities/mirror/scripts/mirror_interaction.gd" id="3_inter"]
 [ext_resource type="PackedScene" uid="uid://b4ik2obysy22k" path="res://prefabs/mirror.glb" id="4_o3v7i"]
-
-[sub_resource type="FastNoiseLite" id="FastNoiseLite_4kaam"]
-
-[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_707dm"]
-noise = SubResource("FastNoiseLite_4kaam")
+[ext_resource type="Texture2D" path="res://entities/mirror/presets/default_distortion_noise.tres" id="5_dnoise"]
 
 [sub_resource type="ViewportTexture" id="ViewportTexture_rw7y7"]
 viewport_path = NodePath("Viewport")
@@ -73,7 +69,7 @@ editor_description = "A planar mirror that reflects the room, matches the player
 script = ExtResource("1_mtvun")
 cull_mask = 520703
 size = Vector2(2.9, 2)
-distortion_texture = SubResource("NoiseTexture2D_707dm")
+distortion_texture = ExtResource("5_dnoise")
 
 [node name="Viewport" type="SubViewport" parent="." unique_id=1642709109]
 editor_description = "Renders the reflection that the player sees when looking directly at this mirror."

@@ -5,6 +5,8 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, blend_mix, depth_draw_opaque;
 
 uniform vec4 color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
+uniform vec4 inactive_color : source_color = vec4(0.55, 0.6, 0.59, 1.0);
+uniform float reflection_mix : hint_range(0.0, 1.0) = 1.0;
 uniform sampler2D mirror_texture_linear : source_color, filter_linear;
 uniform sampler2D mirror_texture_nearest : source_color, filter_nearest;
 uniform bool use_mirror_texture_linear = true;
@@ -31,6 +33,7 @@ uniform bool use_reflected_views = false;
 uniform vec3 reflected_observers[MAX_REFLECTED_VIEWS];
 uniform sampler2D reflected_textures[MAX_REFLECTED_VIEWS] : source_color, filter_linear;
 uniform vec4 reflected_border_colors[MAX_REFLECTED_VIEWS] : source_color;
+uniform float reflected_mixes[MAX_REFLECTED_VIEWS];
 
 int find_reflected_view(vec3 camera_position) {
     for (int i = 0; i < MAX_REFLECTED_VIEWS; i++) {
@@ -74,17 +77,21 @@ void fragment() {
     float distortion_offset = texture(distortion_texture, uv).r;
     distortion_offset = (distortion_offset * 2.0) - 1.0;
 
-    vec4 mirror_sample;
+    vec4 mirror_sample = vec4(0.0, 0.0, 0.0, 1.0);
     vec4 frame_color = border_color;
+    float active_mix = clamp(reflection_mix, 0.0, 1.0);
     if (use_reflected_views) {
         int slot = find_reflected_view(CAMERA_POSITION_WORLD);
         if (slot < 0) {
             discard;
         }
-        vec2 distorted_uv = uv + (distortion_offset * distortion_strength / VIEWPORT_SIZE);
-        mirror_sample = sample_reflected_view(slot, distorted_uv);
+        active_mix = clamp(reflected_mixes[slot], 0.0, 1.0);
         frame_color = reflected_border_colors[slot];
-    } else {
+        if (active_mix > 0.0) {
+            vec2 distorted_uv = uv + (distortion_offset * distortion_strength / VIEWPORT_SIZE);
+            mirror_sample = sample_reflected_view(slot, distorted_uv);
+        }
+    } else if (active_mix > 0.0) {
         vec2 crop_span = max(direct_uv_rect.zw, vec2(1e-4));
         vec2 tex_size = vec2(use_mirror_texture_linear
             ? textureSize(mirror_texture_linear, 0)
@@ -98,6 +105,7 @@ void fragment() {
     }
 
     vec4 mirror_color = mirror_sample * color;
+    vec4 glass_color = mix(vec4(inactive_color.rgb, 1.0), mirror_color, active_mix);
 
     // --- Border calculation ---
     float dist_x = min(UV.x, 1.0 - UV.x);
@@ -108,8 +116,8 @@ void fragment() {
     float border_alpha = smoothstep(0.0, smoothness, edge);
 
     // --- Combine mirror + border ---
-    vec3 final_rgb = mix(mirror_color.rgb, frame_color.rgb, border_alpha);
-    float final_alpha = mix(mirror_color.a, frame_color.a, border_alpha);
+    vec3 final_rgb = mix(glass_color.rgb, frame_color.rgb, border_alpha);
+    float final_alpha = mix(glass_color.a, frame_color.a, border_alpha);
 
     ALBEDO = final_rgb;
     ALPHA  = final_alpha;
