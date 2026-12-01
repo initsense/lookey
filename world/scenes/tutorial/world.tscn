@@ -79,6 +79,9 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14, 0, -6)
 [node name="tile50" parent="Level" unique_id=100610045 instance=ExtResource("3_y01xf")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14, 0, -2)
 
+[node name="tile51" parent="Level" unique_id=645053319 instance=ExtResource("3_y01xf")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12, 0, 2)
+
 [node name="tile45" parent="Level" unique_id=316329425 instance=ExtResource("3_y01xf")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0, 6)
 
@@ -116,7 +119,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -22, 6, 10)
 transform = Transform3D(0.70710677, -0.70710677, 0, 0.70710677, 0.70710677, 0, 0, 0, 1, -16, 6, 10)
 
 [node name="wall37" parent="Level" unique_id=2105347496 instance=ExtResource("4_jnijq")]
-transform = Transform3D(0.70710677, -0.70710677, 0, 0.70710677, 0.70710677, 0, 0, 0, 1, -14, 4, 10)
+transform = Transform3D(0.70710677, -0.70710677, 0, 0.70710677, 0.70710677, 0, 0, 0, 1, -15, 0, 10)
 
 [node name="wall28" parent="Level" unique_id=1225637250 instance=ExtResource("4_jnijq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -20, 0, -6)
@@ -201,6 +204,14 @@ script = ExtResource("10_vf1uf")
 pigment = 4
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
+[node name="traphole2" parent="Level" unique_id=1297789543 instance=ExtResource("8_6crl4")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -18, 1, -5)
+
+[node name="PigmentEntity" type="Node3D" parent="Level/traphole2" unique_id=2069180262]
+script = ExtResource("10_vf1uf")
+pigment = 4
+metadata/_custom_type_script = "uid://oa0eex2hb1c4"
+
 [node name="tile_ceiling" parent="Level" unique_id=1339738713 instance=ExtResource("10_awug1")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12, 4, 10)
 
@@ -233,24 +244,14 @@ pigment = 4
 mirror_type = 1
 cull_mask = 223
 
-[node name="Mirror5" parent="Mirrors" unique_id=971328446 instance=ExtResource("4_5guk6")]
-transform = Transform3D(-1, 0, 8.742278e-08, 0, 1, 0, -8.742278e-08, 0, -1, -19, 0, 4)
-pigment = 1
-mirror_type = 1
-cull_mask = 251
-
 [node name="Mirror2" parent="Mirrors" unique_id=602538006 instance=ExtResource("4_5guk6")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 0, -8)
 
 [node name="Mirror6" parent="Mirrors" unique_id=992432246 instance=ExtResource("4_5guk6")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -18, 0, -8)
 pigment = 4
-cull_mask = 295423
-
-[node name="Mirror7" parent="Mirrors" unique_id=1825884876 instance=ExtResource("4_5guk6")]
-transform = Transform3D(0.70710677, 0, -0.7071068, 0, 1, 0, 0.7071068, 0, 0.70710677, -14, 3, -7)
-pigment = 4
-cull_mask = 295423
+mirror_type = 1
+cull_mask = 223
 
 [node name="tile_half" parent="." unique_id=130651902 instance=ExtResource("13_5guk6")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -5, 0, 6)
@@ -266,3 +267,8 @@ transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -5, 
 
 [node name="stairs" parent="." unique_id=488770435 instance=ExtResource("15_6crl4")]
 transform = Transform3D(-1, 0, 8.742278e-08, 0, 1, 0, -8.742278e-08, 0, -1, -18, 0, -2)
+
+[node name="PigmentEntity" type="Node3D" parent="stairs" unique_id=75175020]
+script = ExtResource("10_vf1uf")
+pigment = 4
+metadata/_custom_type_script = "uid://oa0eex2hb1c4"

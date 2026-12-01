@@ -1,0 +1,271 @@
+[gd_scene format=3 uid="uid://cbbl8oky7ct5y"]
+
+[ext_resource type="Script" uid="uid://ctd4r0bvuy052" path="res://entities/mirror/scripts/mirror.gd" id="1_a1dsj"]
+[ext_resource type="Shader" uid="uid://bjf6fmae00yno" path="res://entities/mirror/shaders/mirror.gdshader" id="2_1bb84"]
+[ext_resource type="Script" uid="uid://gsfxoarxvdrm" path="res://entities/mirror/scripts/mirror_interaction.gd" id="3_istwt"]
+[ext_resource type="PackedScene" uid="uid://bvhupxjq0rbc6" path="res://prefabs/mirror_hh.glb" id="4_a1dsj"]
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_4kaam"]
+
+[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_707dm"]
+noise = SubResource("FastNoiseLite_4kaam")
+
+[sub_resource type="ViewportTexture" id="ViewportTexture_1bb84"]
+viewport_path = NodePath("Viewport")
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_iv7pg"]
+resource_local_to_scene = true
+render_priority = 0
+shader = ExtResource("2_1bb84")
+shader_parameter/color = Color(0.9, 0.97, 0.94, 1)
+shader_parameter/mirror_texture_linear = SubResource("ViewportTexture_1bb84")
+shader_parameter/use_mirror_texture_linear = true
+shader_parameter/direct_uv_rect = Vector4(0, 0, 1, 1)
+shader_parameter/distortion_strength = 0.0
+shader_parameter/border_color = Color(1, 1, 1, 1)
+shader_parameter/border_thickness = 0.2
+shader_parameter/smoothness = 1.5
+shader_parameter/use_reflected_views = false
+shader_parameter/reflected_observers = PackedVector3Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/reflected_textures = null
+shader_parameter/reflected_border_colors = PackedColorArray(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+[sub_resource type="QuadMesh" id="QuadMesh_5i7m6"]
+resource_local_to_scene = true
+material = SubResource("ShaderMaterial_iv7pg")
+size = Vector2(4.9, 2)
+
+[sub_resource type="ViewportTexture" id="ViewportTexture_reflected"]
+viewport_path = NodePath("ReflectedViewport")
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_reflected"]
+resource_local_to_scene = true
+render_priority = 0
+shader = ExtResource("2_1bb84")
+shader_parameter/color = Color(0.9, 0.97, 0.94, 1)
+shader_parameter/mirror_texture_linear = SubResource("ViewportTexture_reflected")
+shader_parameter/use_mirror_texture_linear = true
+shader_parameter/direct_uv_rect = Vector4(0, 0, 1, 1)
+shader_parameter/distortion_strength = 0.0
+shader_parameter/border_color = Color(1, 1, 1, 1)
+shader_parameter/border_thickness = 0.2
+shader_parameter/smoothness = 1.5
+shader_parameter/use_reflected_views = false
+shader_parameter/reflected_observers = PackedVector3Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/reflected_textures = null
+shader_parameter/reflected_border_colors = PackedColorArray(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+[sub_resource type="QuadMesh" id="QuadMesh_reflected"]
+resource_local_to_scene = true
+material = SubResource("ShaderMaterial_reflected")
+size = Vector2(2.9, 2)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_collider"]
+resource_local_to_scene = true
+size = Vector3(2.9, 2, 0.1)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_frame"]
+resource_local_to_scene = true
+size = Vector3(3.25, 2.375, 0.375)
+
+[node name="Mirror" type="Node3D" unique_id=1528812690]
+editor_description = "A planar mirror that reflects the room, matches the player camera's resolution up close, lowers sharpness with distance, and applies reveal or dissolve effects based on its pigment color."
+script = ExtResource("1_a1dsj")
+cull_mask = 520703
+size = Vector2(2.9, 2)
+distortion_texture = SubResource("NoiseTexture2D_707dm")
+
+[node name="Viewport" type="SubViewport" parent="." unique_id=1642709109]
+editor_description = "Renders the reflection that the player sees when looking directly at this mirror."
+use_occlusion_culling = true
+canvas_cull_mask = 4294442495
+size = Vector2i(1973, 1361)
+
+[node name="Camera" type="Camera3D" parent="Viewport" unique_id=2134310569]
+process_priority = 1
+editor_description = "Virtual camera positioned behind the mirror to capture the direct reflection for the player."
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 1.7733325, 1.6289601, -5.4694576)
+keep_aspect = 0
+cull_mask = 1570303
+projection = 2
+current = true
+size = 2.9252412
+frustum_offset = Vector2(1.7887672, 0.057677012)
+near = 5.794575
+far = 56.01233
+
+[node name="ReflectedViewport" type="SubViewport" parent="." unique_id=1642709110]
+editor_description = "Renders the reflection of this mirror as seen from inside another mirror, combining both mirrors' pigments with RYB additive mixing."
+use_occlusion_culling = true
+canvas_cull_mask = 4294442495
+size = Vector2i(400, 400)
+render_target_update_mode = 0
+
+[node name="Camera" type="Camera3D" parent="ReflectedViewport" unique_id=2134310570]
+process_priority = 1
+editor_description = "Virtual camera used when another mirror reflects this mirror, using the outer mirror's viewpoint and the mixed pigment's visibility layers."
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -1.392988, 0.69233525, -1.1808743)
+keep_aspect = 0
+cull_mask = 1049600
+projection = 2
+current = true
+frustum_offset = Vector2(-1.392988, -0.69233525)
+near = 1.2308743
+far = 51.953
+
+[node name="ReflectedViewport2" type="SubViewport" parent="." unique_id=1642709111]
+editor_description = "Second view of this mirror as seen from inside another mirror. Used when two outer mirrors show this mirror at the same time, so each one gets its own viewpoint and pigment mix."
+use_occlusion_culling = true
+canvas_cull_mask = 4294442495
+size = Vector2i(400, 400)
+render_target_update_mode = 0
+
+[node name="Camera" type="Camera3D" parent="ReflectedViewport2" unique_id=2134310571]
+process_priority = 1
+editor_description = "Virtual camera for the second outer mirror that shows this mirror."
+keep_aspect = 0
+cull_mask = 1049600
+projection = 2
+current = true
+
+[node name="ReflectedViewport3" type="SubViewport" parent="." unique_id=1642709112]
+editor_description = "Third view of this mirror as seen from inside another mirror. Used when three outer mirrors show this mirror at the same time."
+use_occlusion_culling = true
+canvas_cull_mask = 4294442495
+size = Vector2i(400, 400)
+render_target_update_mode = 0
+
+[node name="Camera" type="Camera3D" parent="ReflectedViewport3" unique_id=2134310572]
+process_priority = 1
+editor_description = "Virtual camera for the third outer mirror that shows this mirror."
+keep_aspect = 0
+cull_mask = 1049600
+projection = 2
+current = true
+
+[node name="ReflectedViewport4" type="SubViewport" parent="." unique_id=1642709113]
+editor_description = "Fourth view of this mirror as seen from inside another mirror. Also used when this mirror shows up inside a mirror that is itself reflected in another mirror (deeper nesting, see the mirror render depth project setting)."
+use_occlusion_culling = true
+canvas_cull_mask = 4294442495
+size = Vector2i(400, 400)
+render_target_update_mode = 0
+
+[node name="Camera" type="Camera3D" parent="ReflectedViewport4" unique_id=2134310573]
+process_priority = 1
+editor_description = "Virtual camera for the fourth view of this mirror inside other mirrors."
+keep_aspect = 0
+cull_mask = 1049600
+projection = 2
+current = true
+
+[node name="ReflectedViewport5" type="SubViewport" parent="." unique_id=1642709114]
+editor_description = "Fifth view of this mirror as seen from inside another mirror, including views of deeper nesting (see the mirror render depth project setting)."
+use_occlusion_culling = true
+canvas_cull_mask = 4294442495
+size = Vector2i(400, 400)
+render_target_update_mode = 0
+
+[node name="Camera" type="Camera3D" parent="ReflectedViewport5" unique_id=2134310574]
+process_priority = 1
+editor_description = "Virtual camera for the fifth view of this mirror inside other mirrors."
+keep_aspect = 0
+cull_mask = 1049600
+projection = 2
+current = true
+
+[node name="ReflectedViewport6" type="SubViewport" parent="." unique_id=1642709115]
+editor_description = "Sixth view of this mirror as seen from inside another mirror, including views of deeper nesting (see the mirror render depth project setting)."
+use_occlusion_culling = true
+canvas_cull_mask = 4294442495
+size = Vector2i(400, 400)
+render_target_update_mode = 0
+
+[node name="Camera" type="Camera3D" parent="ReflectedViewport6" unique_id=2134310575]
+process_priority = 1
+editor_description = "Virtual camera for the sixth view of this mirror inside other mirrors."
+keep_aspect = 0
+cull_mask = 1049600
+projection = 2
+current = true
+
+[node name="ReflectedViewport7" type="SubViewport" parent="." unique_id=1642709116]
+editor_description = "Seventh view of this mirror as seen from inside other mirrors. Only used when several mirrors show this one at the same time, or when mirrors are drawn many levels deep."
+use_occlusion_culling = true
+canvas_cull_mask = 4294442495
+size = Vector2i(400, 400)
+render_target_update_mode = 0
+
+[node name="Camera" type="Camera3D" parent="ReflectedViewport7" unique_id=2134310576]
+process_priority = 1
+editor_description = "Virtual camera for the seventh view of this mirror inside other mirrors."
+keep_aspect = 0
+cull_mask = 1049600
+projection = 2
+current = true
+
+[node name="ReflectedViewport8" type="SubViewport" parent="." unique_id=1642709117]
+editor_description = "Eighth view of this mirror as seen from inside other mirrors. Only used when several mirrors show this one at the same time, or when mirrors are drawn many levels deep."
+use_occlusion_culling = true
+canvas_cull_mask = 4294442495
+size = Vector2i(400, 400)
+render_target_update_mode = 0
+
+[node name="Camera" type="Camera3D" parent="ReflectedViewport8" unique_id=2134310577]
+process_priority = 1
+editor_description = "Virtual camera for the eighth view of this mirror inside other mirrors."
+keep_aspect = 0
+cull_mask = 1049600
+projection = 2
+current = true
+
+[node name="Quad" type="MeshInstance3D" parent="." unique_id=801796927]
+editor_description = "The mirror surface seen directly by the player (Render Layer 10)."
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6861395, 0.2751172)
+layers = 512
+cast_shadow = 0
+mesh = SubResource("QuadMesh_5i7m6")
+
+[node name="ReflectedQuad" type="MeshInstance3D" parent="." unique_id=801796928]
+editor_description = "The mirror surface seen only by other mirrors' cameras (Render Layer 11). Hidden in the editor so it does not overlap Quad."
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6861395, 0.2751172)
+visible = false
+layers = 1024
+cast_shadow = 0
+mesh = SubResource("QuadMesh_reflected")
+
+[node name="RayCast" type="RayCast3D" parent="." unique_id=1534865881]
+editor_description = "Helper raycast node for mirror line-of-sight checks."
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6861395, 0.2751172)
+collision_mask = 253
+
+[node name="MirrorNotifier" type="VisibleOnScreenNotifier3D" parent="." unique_id=1137825952]
+editor_description = "Detects when the mirror enters or leaves the player's screen."
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6861395, 0.2751172)
+layers = 524288
+aabb = AABB(-1.45, -1, -0.05, 2.9, 2, 0.1)
+
+[node name="Interaction" type="Node3D" parent="." unique_id=632032196]
+editor_description = "Checks which colored objects are visible in this mirror and enables or disables their physical collision."
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6861395, 0.2751172)
+script = ExtResource("3_istwt")
+
+[node name="Collider" type="StaticBody3D" parent="." unique_id=1428173920]
+editor_description = "Solid body matching the mirror's glass and 3D frame. Sits on layer 12 (entity_collider) with mask 2049 so the player bumps into the mirror and can grab and drop it without mirror raycasts hitting the glass or frame."
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6861395, 0.2751172)
+collision_layer = 2048
+collision_mask = 2049
+
+[node name="Shape" type="CollisionShape3D" parent="Collider" unique_id=1428173921]
+editor_description = "Thin box matching the mirror's glass size. Automatically resized whenever the mirror's Size changes."
+shape = SubResource("BoxShape3D_collider")
+
+[node name="FrameShape" type="CollisionShape3D" parent="Collider" unique_id=1428173922]
+editor_description = "Solid box matching the outer 3D mirror frame so the player and floor collide cleanly with the whole frame when walking into or dropping the mirror."
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.0013605, -0.0876172)
+shape = SubResource("BoxShape3D_frame")
+
+[node name="mirror_hh" parent="." unique_id=1749160305 instance=ExtResource("4_a1dsj")]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 0, 0, 0)
+
+[connection signal="screen_entered" from="MirrorNotifier" to="Interaction" method="_on_mirror_notifier_screen_entered"]
+[connection signal="screen_exited" from="MirrorNotifier" to="Interaction" method="_on_mirror_notifier_screen_exited"]
