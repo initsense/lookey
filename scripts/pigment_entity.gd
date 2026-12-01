@@ -861,6 +861,11 @@ func _carry_body() -> RigidBody3D:
 	return grab.get_body()
 
 
+func _is_currently_grabbed() -> bool:
+	var grab := _entity_grabbable()
+	return grab != null and is_instance_valid(grab) and grab.is_grabbed()
+
+
 func _sync_grabbable_connection() -> void:
 	var grab := _entity_grabbable()
 	if grab == _watched_grabbable:
@@ -947,11 +952,12 @@ func _try_restore_dissolve_collider() -> void:
 	_pending_dissolve_restore = false
 	_set_entity_collider_enabled(true)
 
-	for shape_node: CollisionShape3D in _get_collision_shapes():
-		var player: CharacterBody3D = _find_overlapping_player(shape_node)
-		if player:
-			_push_player_out(player, shape_node)
-			return
+	if not _is_currently_grabbed():
+		for shape_node: CollisionShape3D in _get_collision_shapes():
+			var player: CharacterBody3D = _find_overlapping_player(shape_node)
+			if player:
+				_push_player_out(player, shape_node)
+				return
 
 
 func _get_collision_shapes() -> Array[CollisionShape3D]:

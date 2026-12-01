@@ -11,6 +11,7 @@ Canonical source: `docs/design.md`.
 
 - A **collision** is a physical interaction between entities.
 - An entity with an enabled **collider** blocks other entities and is blocked by them.
+- **Held-object player exception**: while the player carries an object via `PlayerGrab`, collisions and movement/camera probes between the player and that held body are disabled while its solid collider remains active against the room and other entities. On release, player collision returns immediately if clear of the player, or once they stop overlapping if released while overlapping.
 
 ## Dissolve interaction lock
 
@@ -26,7 +27,7 @@ While an entity is affected by a **dissolve-mirror**:
 When an entity stops being affected by a dissolve-mirror:
 
 1. Re-enable its collider and restore interaction.
-2. **Player overlap**: if the re-enabled collider overlaps the **player**, push the player away.
+2. **Player overlap**: if the re-enabled collider overlaps the **player** and the entity is not currently held by `PlayerGrab`, push the player away (if held, `PlayerGrab`'s exception keeps it from shoving the holding player and restores player collision once released and clear).
 3. **Non-player overlap**: if it overlaps another non-player entity, do not restore collidable/interactable state until that overlap clears.
 
 ## Hard rules

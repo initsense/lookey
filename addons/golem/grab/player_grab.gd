@@ -2,6 +2,9 @@ class_name PlayerGrab
 extends Node
 ## Picks up the grabbable object under the crosshair, carries it, and throws or drops it.
 
+## Margin (meters) added when checking whether a released object has cleared the player capsule.
+const PLAYER_CLEAR_MARGIN: float = 0.02
+
 ## How far the crosshair looks for something to pick up, in meters.
 @export var reach: float = 4.0
 ## Distance in front of the camera where a newly picked-up object is held, in meters.
@@ -20,6 +23,16 @@ extends Node
 @export_flags_3d_physics var grab_mask: int = 8
 
 var _held: Grabbable = null
+var _held_body: RigidBody3D = null
+var _ignored_bodies: Array[RigidBody3D] = []
+var _pending_release_bodies: Array[RigidBody3D] = []
+var _player: CharacterBody3D = null
+var _collision_capsule: CollisionShape3D = null
+var _floor_ray: RayCast3D = null
+var _cam_holder: SpringArm3D = null
+var _ragdoll_bones: Array[PhysicalBone3D] = []
+var _player_refs_cached: bool = false
+
 var _wanted_basis: Basis = Basis.IDENTITY
 var _last_camera_yaw: float = 0.0
 var _has_saved_hold_distance: bool = false
@@ -47,6 +60,17 @@ func _ready() -> void:
 			"Picks up the object under the crosshair. E or the left mouse button lifts it, "
 			+ "the wheel sets how far away it sits, T and the mouse turn it, and a left click throws it."
 		)
+	_ensure_player_refs()
+
+
+func _exit_tree() -> void:
+	_held = null
+	_held_body = null
+	var remaining: Array[RigidBody3D] = _ignored_bodies.duplicate()
+	for body: RigidBody3D in remaining:
+		_restore_body_on_player(body)
+	_ignored_bodies.clear()
+	_pending_release_bodies.clear()
 
 
 ## True while an object is being carried.
@@ -64,6 +88,22 @@ func held_body() -> RigidBody3D:
 	if not is_holding():
 		return null
 	return _held.get_body()
+
+
+## True while player collisions and probes are currently ignoring this body.
+func is_ignoring_body(body: RigidBody3D) -> bool:
+	return body != null and _ignored_bodies.has(body)
+
+
+## Physics RIDs of bodies currently ignored by the player (held or still clearing overlap after release).
+func excluded_probe_rids() -> Array[RID]:
+	var rids: Array[RID] = []
+	for body: RigidBody3D in _ignored_bodies:
+		if body != null and is_instance_valid(body):
+			var rid: RID = body.get_rid()
+			if rid.is_valid():
+				rids.append(rid)
+	return rids
 
 
 ## The grabbable volume the crosshair is pointing at, or null.
@@ -124,6 +164,17 @@ func apply_mouse_look(relative: Vector2) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_update_pending_release_bodies()
+	if _held != null and not is_instance_valid(_held):
+		_held = null
+		if _has_saved_hold_distance:
+			hold_distance = _saved_hold_distance
+			_has_saved_hold_distance = false
+		if _held_body != null:
+			var orphaned := _held_body
+			_held_body = null
+			_finalize_released_body(orphaned)
+
 	var throw_press := _rising("throw", _queued_throw, _throw_was_down, _throw_used)
 	_queued_throw = false
 	_throw_was_down = throw_press.down
@@ -143,6 +194,7 @@ func _physics_process(delta: float) -> void:
 
 	var released_this_frame := false
 	if is_holding():
+		_sync_held_body_exception()
 		if not _held.can_be_grabbed():
 			_drop(Vector3.ZERO)
 			released_this_frame = true
@@ -180,7 +232,9 @@ func _try_pickup() -> void:
 	var body := target.get_body()
 	if body == null:
 		return
+	_pending_release_bodies.erase(body)
 	_held = target
+	_held_body = body
 	_wanted_basis = body.global_basis
 	var camera := _camera()
 	if camera != null:
@@ -190,17 +244,271 @@ func _try_pickup() -> void:
 		_saved_hold_distance = hold_distance
 		_has_saved_hold_distance = true
 		hold_distance = target.hold_distance_override
+	_ignore_body_on_player(body)
 	target.begin_grab()
 
 
 func _drop(extra_velocity: Vector3) -> void:
 	var held := _held
+	var body := _held_body
+	if body == null and held != null and is_instance_valid(held):
+		body = held.get_body()
 	_held = null
+	_held_body = null
 	if _has_saved_hold_distance:
 		hold_distance = _saved_hold_distance
 		_has_saved_hold_distance = false
 	if held != null and is_instance_valid(held):
 		held.release(extra_velocity)
+	_finalize_released_body(body)
+
+
+func _finalize_released_body(body: RigidBody3D) -> void:
+	if body == null or not is_instance_valid(body) or not body.is_inside_tree():
+		_restore_body_on_player(body)
+		return
+	if _body_overlaps_player(body):
+		if not _pending_release_bodies.has(body):
+			_pending_release_bodies.append(body)
+	else:
+		_restore_body_on_player(body)
+
+
+func _sync_held_body_exception() -> void:
+	if not is_holding():
+		return
+	var current_body := _held.get_body()
+	if current_body == _held_body:
+		return
+	if _held_body != null:
+		_restore_body_on_player(_held_body)
+	_held_body = current_body
+	if _held_body != null:
+		_pending_release_bodies.erase(_held_body)
+		_ignore_body_on_player(_held_body)
+
+
+func _update_pending_release_bodies() -> void:
+	if _pending_release_bodies.is_empty():
+		return
+	for index: int in range(_pending_release_bodies.size() - 1, -1, -1):
+		var body: RigidBody3D = _pending_release_bodies[index]
+		if body == null or not is_instance_valid(body) or not body.is_inside_tree():
+			_pending_release_bodies.remove_at(index)
+			_ignored_bodies.erase(body)
+			continue
+		if body == _held_body:
+			_pending_release_bodies.remove_at(index)
+			continue
+		if not _body_overlaps_player(body):
+			_restore_body_on_player(body)
+
+
+func _ensure_player_refs() -> void:
+	if _player_refs_cached and _player != null and is_instance_valid(_player):
+		return
+	_player = get_parent() as CharacterBody3D
+	if _player == null:
+		return
+	_collision_capsule = _player.get_node_or_null("%CollisionCapsule") as CollisionShape3D
+	if _collision_capsule == null:
+		_collision_capsule = _player.get_node_or_null("CollisionCapsule") as CollisionShape3D
+	_floor_ray = _player.get_node_or_null("%FloorRaycast") as RayCast3D
+	if _floor_ray == null:
+		_floor_ray = _player.get_node_or_null("Raycasts/FloorRaycast") as RayCast3D
+	_cam_holder = _player.get_node_or_null("%CamHolder") as SpringArm3D
+	if _cam_holder == null:
+		_cam_holder = _player.get_node_or_null("CamHolder") as SpringArm3D
+	_ragdoll_bones.clear()
+	var visual_root := _player.get_node_or_null("VisualRoot")
+	var bone_root: Node = visual_root if visual_root != null else _player
+	for node: Node in bone_root.find_children("*", "PhysicalBone3D", true, false):
+		_ragdoll_bones.append(node as PhysicalBone3D)
+	_player_refs_cached = true
+
+
+func _ignore_body_on_player(body: RigidBody3D) -> void:
+	if body == null or not is_instance_valid(body):
+		return
+	_ensure_player_refs()
+	if not _ignored_bodies.has(body):
+		_ignored_bodies.append(body)
+	if _player != null and is_instance_valid(_player):
+		_player.add_collision_exception_with(body)
+		body.add_collision_exception_with(_player)
+	if _floor_ray != null and is_instance_valid(_floor_ray):
+		_floor_ray.add_exception(body)
+	var body_rid: RID = body.get_rid()
+	if _cam_holder != null and is_instance_valid(_cam_holder) and body_rid.is_valid():
+		_cam_holder.add_excluded_object(body_rid)
+	for bone: PhysicalBone3D in _ragdoll_bones:
+		if is_instance_valid(bone):
+			bone.add_collision_exception_with(body)
+			body.add_collision_exception_with(bone)
+
+
+func _restore_body_on_player(body: RigidBody3D) -> void:
+	_ignored_bodies.erase(body)
+	_pending_release_bodies.erase(body)
+	if body == null or not is_instance_valid(body):
+		return
+	var body_rid: RID = body.get_rid()
+	if _player != null and is_instance_valid(_player):
+		_player.remove_collision_exception_with(body)
+		body.remove_collision_exception_with(_player)
+	if _floor_ray != null and is_instance_valid(_floor_ray):
+		_floor_ray.remove_exception(body)
+	if _cam_holder != null and is_instance_valid(_cam_holder) and body_rid.is_valid():
+		_cam_holder.remove_excluded_object(body_rid)
+	for bone: PhysicalBone3D in _ragdoll_bones:
+		if is_instance_valid(bone):
+			bone.remove_collision_exception_with(body)
+			body.remove_collision_exception_with(bone)
+
+
+func _body_overlaps_player(body: RigidBody3D) -> bool:
+	if body == null or not is_instance_valid(body) or not body.is_inside_tree():
+		return false
+	_ensure_player_refs()
+	if _player == null or not is_instance_valid(_player) or not _player.is_inside_tree():
+		return false
+	var world := _player.get_world_3d()
+	if world == null or world.direct_space_state == null:
+		return false
+	var space := world.direct_space_state
+	var body_rid: RID = body.get_rid()
+	var body_xf: Transform3D = (
+		PhysicsServer3D.body_get_state(body_rid, PhysicsServer3D.BODY_STATE_TRANSFORM) as Transform3D
+		if body_rid.is_valid()
+		else body.global_transform
+	)
+
+	var player_mask: int = _player.collision_layer
+	for bone: PhysicalBone3D in _ragdoll_bones:
+		if is_instance_valid(bone):
+			player_mask |= bone.collision_layer
+	var query_margin: float = maxf(_player.safe_margin, PLAYER_CLEAR_MARGIN)
+	var check_standing_capsule: bool = (
+		_collision_capsule != null
+		and is_instance_valid(_collision_capsule)
+		and _collision_capsule.shape != null
+		and (_collision_capsule.disabled or player_mask == 0)
+	)
+	var standing_aabb := AABB()
+	if check_standing_capsule:
+		var cap_world_xf: Transform3D = _player.global_transform * _collision_capsule.transform
+		var cap_frame := Transform3D(cap_world_xf.basis.orthonormalized(), cap_world_xf.origin)
+		var cap_scale: Vector3 = cap_world_xf.basis.get_scale().abs()
+		standing_aabb = _shape_world_aabb(_collision_capsule.shape, cap_frame, cap_scale).grow(query_margin)
+
+	for child: Node in body.get_children():
+		var shape_node := child as CollisionShape3D
+		if shape_node == null or shape_node.shape == null or shape_node.disabled:
+			continue
+		var world_shape_xf: Transform3D = body_xf * shape_node.transform
+		var frame := Transform3D(world_shape_xf.basis.orthonormalized(), world_shape_xf.origin)
+		var shape_scale: Vector3 = world_shape_xf.basis.get_scale().abs()
+		if player_mask != 0:
+			var built: Dictionary = _build_query_shape(shape_node.shape, frame, shape_scale)
+			var query := PhysicsShapeQueryParameters3D.new()
+			query.shape = built["shape"] as Shape3D
+			query.transform = built["transform"] as Transform3D
+			query.collision_mask = player_mask
+			query.margin = query_margin
+			query.collide_with_areas = false
+			query.collide_with_bodies = true
+			if body_rid.is_valid():
+				query.exclude = [body_rid]
+			var hits: Array[Dictionary] = space.intersect_shape(query, 16)
+			for hit: Dictionary in hits:
+				var collider: Object = hit.get("collider")
+				if collider == _player:
+					return true
+				if collider is PhysicalBone3D and _ragdoll_bones.has(collider as PhysicalBone3D):
+					return true
+		if check_standing_capsule:
+			var body_shape_aabb: AABB = _shape_world_aabb(shape_node.shape, frame, shape_scale)
+			if standing_aabb.intersects(body_shape_aabb):
+				return true
+	return false
+
+
+func _build_query_shape(source_shape: Shape3D, frame: Transform3D, shape_scale: Vector3) -> Dictionary:
+	if (
+		shape_scale.is_equal_approx(Vector3.ONE)
+		and not (source_shape is ConcavePolygonShape3D)
+		and not (source_shape is WorldBoundaryShape3D)
+	):
+		return {"shape": source_shape, "transform": frame}
+	if source_shape is BoxShape3D:
+		var box := BoxShape3D.new()
+		box.size = (source_shape as BoxShape3D).size * shape_scale
+		return {"shape": box, "transform": frame}
+	if source_shape is SphereShape3D:
+		var sphere := SphereShape3D.new()
+		sphere.radius = (source_shape as SphereShape3D).radius * maxf(shape_scale.x, maxf(shape_scale.y, shape_scale.z))
+		return {"shape": sphere, "transform": frame}
+	if source_shape is CapsuleShape3D:
+		var cap := CapsuleShape3D.new()
+		var src_cap := source_shape as CapsuleShape3D
+		var radial_scale: float = maxf(shape_scale.x, shape_scale.z)
+		cap.radius = src_cap.radius * radial_scale
+		cap.height = maxf(src_cap.height * shape_scale.y, cap.radius * 2.0)
+		return {"shape": cap, "transform": frame}
+	if source_shape is CylinderShape3D:
+		var cyl := CylinderShape3D.new()
+		var src_cyl := source_shape as CylinderShape3D
+		cyl.radius = src_cyl.radius * maxf(shape_scale.x, shape_scale.z)
+		cyl.height = src_cyl.height * shape_scale.y
+		return {"shape": cyl, "transform": frame}
+	if source_shape is ConvexPolygonShape3D:
+		var convex := ConvexPolygonShape3D.new()
+		var points: PackedVector3Array = (source_shape as ConvexPolygonShape3D).points
+		for i: int in range(points.size()):
+			points[i] *= shape_scale
+		convex.points = points
+		return {"shape": convex, "transform": frame}
+	var bounds: AABB = _shape_local_aabb(source_shape)
+	var proxy := BoxShape3D.new()
+	proxy.size = bounds.size * shape_scale
+	return {
+		"shape": proxy,
+		"transform": frame * Transform3D(Basis.IDENTITY, bounds.get_center() * shape_scale),
+	}
+
+
+func _shape_world_aabb(shape: Shape3D, frame: Transform3D, shape_scale: Vector3) -> AABB:
+	var local_bounds: AABB = _shape_local_aabb(shape)
+	var scaled_bounds := AABB(local_bounds.position * shape_scale, local_bounds.size * shape_scale)
+	return frame * scaled_bounds
+
+
+func _shape_local_aabb(shape: Shape3D) -> AABB:
+	if shape is BoxShape3D:
+		var box_size: Vector3 = (shape as BoxShape3D).size
+		return AABB(-box_size * 0.5, box_size)
+	if shape is SphereShape3D:
+		var r: float = (shape as SphereShape3D).radius
+		var ext := Vector3(r, r, r)
+		return AABB(-ext, ext * 2.0)
+	if shape is CapsuleShape3D:
+		var cap := shape as CapsuleShape3D
+		var half := Vector3(cap.radius, maxf(cap.height * 0.5, cap.radius), cap.radius)
+		return AABB(-half, half * 2.0)
+	if shape is CylinderShape3D:
+		var cyl := shape as CylinderShape3D
+		var half_cyl := Vector3(cyl.radius, cyl.height * 0.5, cyl.radius)
+		return AABB(-half_cyl, half_cyl * 2.0)
+	if shape is ConvexPolygonShape3D:
+		var points: PackedVector3Array = (shape as ConvexPolygonShape3D).points
+		if points.is_empty():
+			return AABB()
+		var bounds := AABB(points[0], Vector3.ZERO)
+		for point: Vector3 in points:
+			bounds = bounds.expand(point)
+		return bounds
+	var debug_mesh: ArrayMesh = shape.get_debug_mesh()
+	return debug_mesh.get_aabb() if debug_mesh != null else AABB()
 
 
 func _apply_wheel(nearer_pressed: bool, farther_pressed: bool) -> void:

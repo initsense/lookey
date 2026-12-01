@@ -605,7 +605,11 @@ func cast_ray(from: Vector3, to: Vector3) -> Dictionary:
 	var world := get_world_3d()
 	if world == null:
 		return {}
-	var query := PhysicsRayQueryParameters3D.create(from, to, probe_mask, [get_rid()])
+	var exclude: Array[RID] = [get_rid()]
+	var grab := get_node_or_null("Grab")
+	if grab != null and grab.has_method("excluded_probe_rids"):
+		exclude.append_array(grab.excluded_probe_rids())
+	var query := PhysicsRayQueryParameters3D.create(from, to, probe_mask, exclude)
 	return world.direct_space_state.intersect_ray(query)
 
 

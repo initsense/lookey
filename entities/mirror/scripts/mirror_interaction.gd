@@ -24,6 +24,9 @@ var _tree_connected: bool = false
 
 func _ready() -> void:
 	_refresh_tracked_entities()
+	# Entities placed after this mirror in the scene tree run their _ready()
+	# (and join GROUP_NAME) after our _ready(), while their node_added already fired.
+	call_deferred("_refresh_tracked_entities")
 	var tree := get_tree()
 	if tree and not _tree_connected:
 		tree.node_added.connect(_on_tree_node_added)
@@ -57,8 +60,8 @@ func _physics_process(_delta: float) -> void:
 		return
 
 	# Entities may join the pigment group only after their own _ready(), which
-	# runs after node_added. Refresh when tracking is empty or stale.
-	if _tracked_entities.is_empty():
+	# runs after node_added (including entities placed below Mirrors in a .tscn).
+	if _tracked_entities.size() != get_tree().get_node_count_in_group(PigmentEntity.GROUP_NAME):
 		_refresh_tracked_entities()
 
 	for entity: PigmentEntity in _tracked_entities:
@@ -398,8 +401,10 @@ func _track_entity(entity: PigmentEntity, seen: Dictionary) -> void:
 	var on_colliders_rebuilt: Callable = _on_entity_colliders_rebuilt.bind(entity)
 	if not entity.colliders_rebuilt.is_connected(on_colliders_rebuilt):
 		entity.colliders_rebuilt.connect(on_colliders_rebuilt)
-	_linked_cache[entity] = false
-	_linked_chains_cache[entity] = []
+	if not _linked_cache.has(entity):
+		_linked_cache[entity] = false
+	if not _linked_chains_cache.has(entity):
+		_linked_chains_cache[entity] = []
 
 
 func _build_exclude_rids(entity: PigmentEntity) -> Array:

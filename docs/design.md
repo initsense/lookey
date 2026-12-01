@@ -175,7 +175,7 @@ Affected entities lose their solid collider. They cannot be pushed or activated.
 
 # Grab
 
-Any 3D object—including a pigment entity, a mirror, or a plain mesh—can be picked up when it has a **Grabbable** child (or **GrabbableEntity**, which extends **Grabbable** with mirror override control). **Grabbable** discovers the parent's collider (or builds one from its meshes) and matches the project's `grab` physics layer automatically. While its solid collider is on, the player looks at it, presses interact or the left mouse button, and carries it. Pressing interact again lets it go. Gravity drops it, and it can come to rest on the room. While it is held, the mouse wheel sets the distance, T and the mouse turn it, and the left mouse button throws it. Each **Grabbable** (and **GrabbableEntity**) can customize these actions in the Inspector: pickup availability and reach, horizontal/vertical movement, distance adjustment and hold distance, player-yaw following, horizontal/vertical/diagonal rotation locks, upright lock, angle snapping, throwing, and release physics (fall, float, or freeze in place, rotation lock, and body mass).
+Any 3D object—including a pigment entity, a mirror, or a plain mesh—can be picked up when it has a **Grabbable** child (or **GrabbableEntity**, which extends **Grabbable** with mirror override control). **Grabbable** discovers the parent's collider (or builds one from its meshes) and matches the project's `grab` physics layer automatically. While its solid collider is on, the player looks at it, presses interact or the left mouse button, and carries it. While carried, collisions between the held object and the player are disabled so bringing it close or rotating it never pushes the player around, while it still collides normally with the room and other solid entities. Pressing interact again lets it go. If it does not overlap the player on release, collision with the player returns right away; if it overlaps the player when let go, player collision stays off until the object and the player separate. Gravity drops it, and it can come to rest on the room. While it is held, the mouse wheel sets the distance, T and the mouse turn it, and the left mouse button throws it. Each **Grabbable** (and **GrabbableEntity**) can customize these actions in the Inspector: pickup availability and reach, horizontal/vertical movement, distance adjustment and hold distance, player-yaw following, horizontal/vertical/diagonal rotation locks, upright lock, angle snapping, throwing, and release physics (fall, float, or freeze in place, rotation lock, and body mass).
 
 The **GrabbableEntity** node's **overrides_mirrors** also allows that pickup on a pigment entity while a mirror has made it non-solid. That covers a dissolved manifest object and a hidden object that no reveal-mirror is showing. The object stays non-solid. The player finds it because the crosshair fills, and walks through it. Letting go drops it onto the room without making it solid.
 
@@ -185,7 +185,7 @@ The solid collider on a pigment entity still belongs to the reveal and dissolve 
 
 When an entity regains interaction after being affected by a dissolve-mirror, its collider is re-enabled.
 
-If the re-enabled collider overlaps the player, the player is pushed away.
+If the re-enabled collider overlaps the player, the player is pushed away, unless the player is actively carrying that entity—in which case player collision stays suppressed until the carry ends and they separate.
 
 # Glossary
 

@@ -658,9 +658,8 @@ func test_mirror_cameras_see_the_mirror_sun_without_changing_far() -> void:
 	var mirror: Mirror3D = root.get_node("Mirror")
 	var player_cam: Camera3D = root.get_node("Player/CamHolder/Camera3D")
 	mirror.size = Vector2(5.0, 4.0)
-	mirror.global_position = Vector3(0.0, 2.0, 0.0)
-	mirror.rotation = Vector3(0.0, PI, 0.0)
 	var observer := Vector3(0.0, 2.0, -2.0)
+	_place_mirror_glass(mirror, Vector3(0.0, 2.0, 0.0), Vector3(0.0, PI, 0.0))
 	assert_bool(mirror._configure_mirror_camera(mirror._mirror_camera, observer, mirror.cull_mask, true)).is_true()
 	# 2 m in front of a 5 m mirror is already a wide view, so the close-up sun keeps the shadow sharp.
 	assert_float(mirror._mirror_camera.far).is_equal_approx(2.0 + mirror.cull_far, 0.02)
@@ -834,6 +833,169 @@ func test_fixed_resolution_fallback_uses_pixels_per_unit_and_full_uv() -> void:
 	assert_that(mirror._pending_direct_uv_rect).is_equal(Mirror3D.FULL_UV_RECT)
 	var shader_rect: Vector4 = mirror._shader_material.get_shader_parameter(&"direct_uv_rect")
 	assert_that(shader_rect).is_equal(Vector4(0.0, 0.0, 1.0, 1.0))
+
+	root.queue_free()
+
+
+func test_inspector_validate_property_marks_overridden_options_read_only() -> void:
+	var mirror := Mirror3D.new()
+	var usage_for := func(prop_name: String) -> int:
+		for prop: Dictionary in mirror.get_property_list():
+			if prop.get("name", "") == prop_name:
+				return int(prop.get("usage", 0))
+		return 0
+
+	# Default: dynamic_resolution = true, use_distortion = false.
+	assert_bool((usage_for.call("pixels_per_unit") & PROPERTY_USAGE_READ_ONLY) != 0).is_true()
+	assert_bool((usage_for.call("pixels_per_unit") & PROPERTY_USAGE_STORAGE) != 0).is_true()
+	assert_bool((usage_for.call("distortion") & PROPERTY_USAGE_READ_ONLY) != 0).is_true()
+	assert_bool((usage_for.call("distortion_texture") & PROPERTY_USAGE_READ_ONLY) != 0).is_true()
+	assert_bool((usage_for.call("cull_mask") & PROPERTY_USAGE_READ_ONLY) != 0).is_true()
+	assert_bool((usage_for.call("cull_mask") & PROPERTY_USAGE_STORAGE) != 0).is_true()
+
+	for active_prop: String in [
+		"use_linear_filter",
+		"dynamic_resolution",
+		"full_resolution_distance",
+		"min_resolution_distance",
+		"max_resolution_scale",
+		"min_resolution_scale",
+		"resolution_steps",
+		"reflected_resolution_scale",
+		"use_distortion",
+	]:
+		assert_bool((usage_for.call(active_prop) & PROPERTY_USAGE_READ_ONLY) == 0).is_true()
+
+	# Flip both toggles: fixed density & distortion become editable, dynamic scaling becomes read-only.
+	mirror.dynamic_resolution = false
+	mirror.use_distortion = true
+	assert_bool((usage_for.call("pixels_per_unit") & PROPERTY_USAGE_READ_ONLY) == 0).is_true()
+	assert_bool((usage_for.call("distortion") & PROPERTY_USAGE_READ_ONLY) == 0).is_true()
+	assert_bool((usage_for.call("distortion_texture") & PROPERTY_USAGE_READ_ONLY) == 0).is_true()
+	assert_bool((usage_for.call("cull_mask") & PROPERTY_USAGE_READ_ONLY) != 0).is_true()
+
+	for dyn_prop: String in [
+		"full_resolution_distance",
+		"min_resolution_distance",
+		"max_resolution_scale",
+		"min_resolution_scale",
+		"resolution_steps",
+		"reflected_resolution_scale",
+	]:
+		assert_bool((usage_for.call(dyn_prop) & PROPERTY_USAGE_READ_ONLY) != 0).is_true()
+
+	mirror.free()
+
+
+func test_resolution_edits_bypass_hysteresis_and_support_sub_64px_and_rounded_fixed_density() -> void:
+	var root := await _build_link_scene()
+	var mirror: Mirror3D = root.get_node("Mirror")
+	var player: CharacterBody3D = root.get_node("Player")
+	mirror.size = Vector2(2.9, 2.0)
+	player.global_position = Vector3(0.0, 0.5, -1.5)
+	await get_tree().process_frame
+	MirrorManager.refresh_now()
+
+	var full_size: Vector2i = mirror._mirror_viewport.size
+	assert_int(full_size.x).is_greater(256)
+
+	# Lower max_resolution_scale slightly so the desired pixel delta is smaller than the 96 px runtime
+	# camera-motion hysteresis; explicit property edits must bypass hysteresis and resize immediately.
+	mirror.min_resolution_scale = 0.01
+	mirror.max_resolution_scale = 0.88
+	MirrorManager.refresh_now()
+	assert_int(mirror._target_viewport_size.x).is_less(full_size.x)
+	assert_that(mirror._mirror_viewport.size).is_equal(mirror._target_viewport_size)
+
+	# Very low dynamic scale (0.02) drops cleanly below the 64 px normal bucket without snapping up to cap,
+	# while staying >= MIN_VIEWPORT_DIMENSION (32 px) for Forward+ SSAO 5-mipmap allocation.
+	mirror.max_resolution_scale = 0.02
+	MirrorManager.refresh_now()
+	assert_int(mirror._target_viewport_size.x).is_less(Mirror3D.RESOLUTION_PIXEL_STEP)
+	assert_int(mirror._target_viewport_size.y).is_less(Mirror3D.RESOLUTION_PIXEL_STEP)
+	assert_int(mirror._target_viewport_size.x).is_greater_equal(Mirror3D.MIN_VIEWPORT_DIMENSION)
+	assert_int(mirror._target_viewport_size.y).is_greater_equal(Mirror3D.MIN_VIEWPORT_DIMENSION)
+	assert_that(mirror._mirror_viewport.size).is_equal(mirror._target_viewport_size)
+
+	# Fixed density rounds 2.9 * 25 = 72.5 -> 73 (instead of truncating to 72), and scales ultra-low
+	# pixels_per_unit = 1 proportionally up to the 32 px minimum floor while keeping 2.9:2.0 aspect.
+	mirror.dynamic_resolution = false
+	mirror.pixels_per_unit = 25
+	MirrorManager.refresh_now()
+	assert_that(mirror._target_viewport_size).is_equal(Vector2i(73, 50))
+	assert_that(mirror._mirror_viewport.size).is_equal(Vector2i(73, 50))
+
+	mirror.pixels_per_unit = 1
+	MirrorManager.refresh_now()
+	assert_that(mirror._target_viewport_size).is_equal(Vector2i(46, 32))
+	assert_that(mirror._mirror_viewport.size).is_equal(Vector2i(46, 32))
+
+	root.queue_free()
+
+
+func test_editor_footprint_sizing_preserves_aspect_scales_monotonically_and_detects_off_frustum() -> void:
+	var root := await _build_link_scene()
+	var mirror: Mirror3D = root.get_node("Mirror")
+	var player: CharacterBody3D = root.get_node("Player")
+	mirror.size = Vector2(2.9, 2.0)
+	player.global_position = Vector3(0.0, 0.5, -1.5)
+	await get_tree().process_frame
+	MirrorManager.refresh_now()
+
+	var cam_vp := Vector2i(1920, 1080)
+	var expected_aspect: float = 2.9 / 2.0
+
+	# Grazing horizontal angle (narrow X pixel span, normal Y pixel span): editor SubViewport keeps
+	# world_size aspect ratio so uncropped KEEP_WIDTH projection never squashes vertically.
+	var grazing_100: Vector2i = mirror._compute_editor_footprint_size(
+		cam_vp,
+		Vector2(55.0, 260.0),
+		Vector2.ONE,
+		1.0,
+		true
+	)
+	assert_float(float(grazing_100.x) / float(grazing_100.y)).is_equal_approx(expected_aspect, 0.03)
+	assert_int(grazing_100.x).is_less(cam_vp.x)
+	assert_int(grazing_100.y).is_less(cam_vp.y)
+
+	# Lowering scale monotonically shrinks the editor SubViewport below 64 px down to the 32 px SSAO floor.
+	var grazing_50: Vector2i = mirror._compute_editor_footprint_size(
+		cam_vp,
+		Vector2(55.0, 260.0),
+		Vector2.ONE,
+		0.5,
+		true
+	)
+	var grazing_20: Vector2i = mirror._compute_editor_footprint_size(
+		cam_vp,
+		Vector2(55.0, 260.0),
+		Vector2.ONE,
+		0.2,
+		true
+	)
+	var grazing_02: Vector2i = mirror._compute_editor_footprint_size(
+		cam_vp,
+		Vector2(55.0, 260.0),
+		Vector2.ONE,
+		0.02,
+		true
+	)
+	assert_int(grazing_50.y).is_less(grazing_100.y)
+	assert_int(grazing_20.y).is_less(grazing_50.y)
+	assert_int(grazing_20.y).is_less(Mirror3D.RESOLUTION_PIXEL_STEP)
+	assert_int(grazing_02.y).is_less(grazing_20.y)
+	assert_int(grazing_02.y).is_equal(Mirror3D.MIN_VIEWPORT_DIMENSION)
+	assert_float(float(grazing_02.x) / float(grazing_02.y)).is_equal_approx(expected_aspect, 0.03)
+
+	# Frustum check reports in_frustum == true when facing the mirror and false when looking away.
+	var cam: Camera3D = mirror.player_cam
+	var facing_clip: Dictionary = mirror._compute_raw_visible_uv_and_footprint(cam, cam.global_position, cam_vp)
+	assert_bool(bool(facing_clip["in_frustum"])).is_true()
+
+	player.rotation.y = PI
+	await get_tree().process_frame
+	var away_clip: Dictionary = mirror._compute_raw_visible_uv_and_footprint(cam, cam.global_position, cam_vp)
+	assert_bool(bool(away_clip["in_frustum"])).is_false()
 
 	root.queue_free()
 
@@ -1774,6 +1936,53 @@ func test_later_pigment_sibling_does_not_repaint() -> void:
 	root.queue_free()
 
 
+class MockSelfCollidingMesh extends MeshInstance3D:
+	enum CollisionMode { NONE = 0, CONVEX = 1 }
+
+	var collision_mode: int = CollisionMode.NONE:
+		set(value):
+			collision_mode = value
+			if is_inside_tree():
+				call_deferred(&"refresh_collision")
+
+	var collision_layer: int = 1:
+		set(value):
+			collision_layer = value
+			var body := get_node_or_null("_UBCollision") as StaticBody3D
+			if body != null:
+				body.collision_layer = collision_layer
+
+	var collision_mask: int = 1:
+		set(value):
+			collision_mask = value
+			var body := get_node_or_null("_UBCollision") as StaticBody3D
+			if body != null:
+				body.collision_mask = collision_mask
+
+	func _ready() -> void:
+		refresh_collision()
+
+	func refresh_collision() -> void:
+		var existing := get_node_or_null("_UBCollision") as StaticBody3D
+		if collision_mode == CollisionMode.NONE:
+			if existing != null:
+				remove_child(existing)
+				existing.free()
+			return
+		if not is_inside_tree():
+			return
+		if existing == null:
+			existing = StaticBody3D.new()
+			existing.name = "_UBCollision"
+			var shape := CollisionShape3D.new()
+			shape.shape = BoxShape3D.new()
+			existing.add_child(shape)
+			add_child(existing)
+		if is_instance_valid(existing):
+			existing.collision_layer = collision_layer
+			existing.collision_mask = collision_mask
+
+
 func test_unibuilder_mesh_uses_pigment_layers_and_links() -> void:
 	var root := await _build_link_scene()
 	var mirror: Mirror3D = root.get_node("Mirror")
@@ -1781,10 +1990,10 @@ func test_unibuilder_mesh_uses_pigment_layers_and_links() -> void:
 	(root.get_node("Front") as Node3D).global_position = Vector3(40, 1, 0)
 	(root.get_node("Hidden") as Node3D).global_position = Vector3(-40, 1, 0)
 
-	var carved := UBMeshInstance3D.new()
+	var carved := MockSelfCollidingMesh.new()
 	carved.name = "Carved"
-	carved.mesh_data = UBPrimitives.make_cube()
-	carved.collision_mode = UBMeshInstance3D.CollisionMode.CONVEX
+	carved.mesh = BoxMesh.new()
+	carved.collision_mode = MockSelfCollidingMesh.CollisionMode.CONVEX
 	var entity := _add_pigment_child(carved, Pigments.Pigment.BLUE, true)
 	root.add_child(carved)
 	carved.global_position = Vector3(0, 1, 0.5)
@@ -1937,9 +2146,8 @@ func _build_link_scene() -> Node3D:
 	mirror.name = "Mirror"
 	mirror.always_active = true
 	mirror.size = Vector2(4, 3)
-	mirror.global_position = Vector3(0, 1.5, 3)
-	# Face the player (QuadMesh normal is +Z in local space).
-	mirror.rotation = Vector3(0.0, PI, 0.0)
+	# Face the player (QuadMesh normal is +Z in local space) with glass centered at (0, 1.5, 3).
+	_place_mirror_glass(mirror, Vector3(0, 1.5, 3), Vector3(0.0, PI, 0.0))
 	mirror.player_cam = player.get_node("CamHolder/Camera3D") as Camera3D
 	# CamHolder is pre-rotated 180 deg, so the camera looks toward +Z / the mirror.
 	mirror.player_cam.make_current()
@@ -1952,6 +2160,16 @@ func _build_link_scene() -> Node3D:
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	return root
+
+
+func _place_mirror_glass(mirror: Mirror3D, glass_world_pos: Vector3, euler_rot: Vector3) -> void:
+	mirror.rotation = euler_rot
+	var quad_offset: Vector3 = (
+		mirror.global_basis * mirror._mirror_quad.position
+		if mirror._mirror_quad != null
+		else Vector3.ZERO
+	)
+	mirror.global_position = glass_world_pos - quad_offset
 
 
 func _build_nested_mirror_scene(

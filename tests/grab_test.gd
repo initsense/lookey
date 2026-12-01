@@ -202,13 +202,60 @@ func test_turning_the_solid_collider_back_on_does_not_unfreeze_a_resting_body() 
 	mirror.free()
 
 
+class MockSelfCollidingMesh extends MeshInstance3D:
+	enum CollisionMode { NONE = 0, CONVEX = 1 }
+
+	var collision_mode: int = CollisionMode.NONE:
+		set(value):
+			collision_mode = value
+			if is_inside_tree():
+				call_deferred(&"refresh_collision")
+
+	var collision_layer: int = 1:
+		set(value):
+			collision_layer = value
+			var body := get_node_or_null("_UBCollision") as StaticBody3D
+			if body != null:
+				body.collision_layer = collision_layer
+
+	var collision_mask: int = 1:
+		set(value):
+			collision_mask = value
+			var body := get_node_or_null("_UBCollision") as StaticBody3D
+			if body != null:
+				body.collision_mask = collision_mask
+
+	func _ready() -> void:
+		refresh_collision()
+
+	func refresh_collision() -> void:
+		var existing := get_node_or_null("_UBCollision") as StaticBody3D
+		if collision_mode == CollisionMode.NONE:
+			if existing != null:
+				remove_child(existing)
+				existing.free()
+			return
+		if not is_inside_tree():
+			return
+		if existing == null:
+			existing = StaticBody3D.new()
+			existing.name = "_UBCollision"
+			var shape := CollisionShape3D.new()
+			shape.shape = BoxShape3D.new()
+			existing.add_child(shape)
+			add_child(existing)
+		if is_instance_valid(existing):
+			existing.collision_layer = collision_layer
+			existing.collision_mask = collision_mask
+
+
 func test_unibuilder_collision_turns_off_while_grabbable() -> void:
 	_root = Node3D.new()
 	add_child(_root)
-	var carved := UBMeshInstance3D.new()
+	var carved := MockSelfCollidingMesh.new()
 	carved.name = "Carved"
-	carved.mesh_data = UBPrimitives.make_cube()
-	carved.collision_mode = UBMeshInstance3D.CollisionMode.CONVEX
+	carved.mesh = BoxMesh.new()
+	carved.collision_mode = MockSelfCollidingMesh.CollisionMode.CONVEX
 	var entity := Node3D.new()
 	entity.set_script(PIGMENT_ENTITY_SCRIPT)
 	carved.add_child(entity)
@@ -218,7 +265,7 @@ func test_unibuilder_collision_turns_off_while_grabbable() -> void:
 	_root.add_child(carved)
 	await get_tree().physics_frame
 	await get_tree().process_frame
-	assert_int(carved.collision_mode).is_equal(UBMeshInstance3D.CollisionMode.NONE)
+	assert_int(carved.collision_mode).is_equal(MockSelfCollidingMesh.CollisionMode.NONE)
 	assert_object(carved.get_node_or_null("_UBCollision")).is_null()
 	var body := carved.get_node_or_null("Collider") as RigidBody3D
 	assert_object(body).is_not_null()
@@ -227,7 +274,7 @@ func test_unibuilder_collision_turns_off_while_grabbable() -> void:
 	grab.free()
 	await get_tree().process_frame
 	await get_tree().physics_frame
-	assert_int(carved.collision_mode).is_equal(UBMeshInstance3D.CollisionMode.CONVEX)
+	assert_int(carved.collision_mode).is_equal(MockSelfCollidingMesh.CollisionMode.CONVEX)
 	assert_object(carved.get_node_or_null("_UBCollision")).is_not_null()
 	assert_object(carved.get_node_or_null("Collider")).is_null()
 
@@ -263,8 +310,9 @@ func test_mirror_with_grabbable_moves_rotates_drops_and_keeps_linking() -> void:
 	mirror.add_child(grabbable)
 	_root.add_child(mirror)
 	mirror.global_position = camera.global_position + forward * 3.0
-	# Face the mirror's reflective +Z side back toward the player camera.
+	# Face the mirror's reflective +Z side back toward the player camera, keeping the glass in the crosshair.
 	mirror.look_at(mirror.global_position + forward * 5.0, Vector3.UP)
+	mirror.global_position += Vector3(0.0, 0.4, 0.0) - mirror.global_basis * mirror._mirror_quad.position
 
 	var hidden_block := _make_entity()
 	hidden_block.pigment = Pigments.Pigment.YELLOW
@@ -462,6 +510,155 @@ func test_grabbable_editor_action_toggles() -> void:
 	assert_bool(body.freeze).is_true()
 
 
+func test_held_entity_and_mirror_ignore_player_collision_while_staying_solid_to_others() -> void:
+	var rig := await _make_rig(true, false, false)
+	var player: CharacterBody3D = rig["player"]
+	var grab: PlayerGrab = rig["grab"]
+	var body: RigidBody3D = rig["body"]
+	var entity: PigmentEntity = rig["entity"]
+	var camera: Camera3D = rig["view"]
+	var area := _grab_area(entity) as Grabbable
+
+	await _press_action("interact")
+	await _release_action("interact")
+	assert_bool(grab.is_holding()).is_true()
+	assert_bool(area.is_grabbed()).is_true()
+	assert_bool(grab.is_ignoring_body(body)).is_true()
+
+	grab.min_hold_distance = 0.0
+	grab.hold_distance = 0.0
+	_place_body(body, player.global_position + Vector3(0.0, 0.9, 0.0))
+	for _step: int in 6:
+		grab.apply_mouse_look(Vector2(110.0, 50.0))
+		player.velocity = Vector3.ZERO
+		player.move_and_slide()
+		await get_tree().physics_frame
+
+	assert_float(Vector2(player.global_position.x, player.global_position.z).length()).is_less(0.02)
+	assert_bool(_has_layer(body.collision_layer, Pigments.ENTITY_COLLIDER_LAYER)).is_true()
+	assert_bool(_walker_hits(body.global_position)).is_true()
+
+	# Move held entity clear and drop: player collision returns immediately.
+	grab.hold_distance = 2.4
+	_place_body(body, camera.global_position + (-camera.global_basis.z) * 2.4)
+	await get_tree().physics_frame
+	await _press_action("interact")
+	assert_bool(grab.is_holding()).is_false()
+	assert_bool(grab.is_ignoring_body(body)).is_false()
+	await _release_action("interact")
+	entity.global_position = Vector3(20.0, 1.0, 20.0)
+	_place_body(body, Vector3(20.0, 1.0, 20.0))
+
+	# Wide grabbable mirror rotated close to the player also never pushes the player.
+	var forward := -camera.global_basis.z
+	var mirror: Mirror3D = MIRROR_SCENE.instantiate()
+	mirror.size = Vector2(2.6, 2.0)
+	mirror.position = camera.global_position + forward * 2.5
+	var mirror_grab := Grabbable.new()
+	mirror_grab.name = "Grabbable"
+	mirror.add_child(mirror_grab)
+	_root.add_child(mirror)
+	mirror.look_at(mirror.global_position + forward * 5.0, Vector3.UP)
+	mirror.global_position += Vector3(0.0, 0.4, 0.0) - mirror.global_basis * mirror._mirror_quad.position
+	for _step: int in 4:
+		await get_tree().physics_frame
+
+	var player_horiz_before := Vector2(player.global_position.x, player.global_position.z)
+	assert_float(player_horiz_before.length()).is_less(0.02)
+	assert_object(grab.target_under_crosshair()).is_same(mirror_grab)
+	await _press_action("interact")
+	await _release_action("interact")
+	assert_bool(grab.is_holding()).is_true()
+	grab.hold_distance = 0.35
+	for _step: int in 8:
+		grab.apply_mouse_look(Vector2(140.0, 0.0))
+		player.velocity = Vector3.ZERO
+		player.move_and_slide()
+		await get_tree().physics_frame
+
+	var player_horiz_after := Vector2(player.global_position.x, player.global_position.z)
+	assert_float(player_horiz_after.distance_to(player_horiz_before)).is_less(0.02)
+	await _press_action("interact")
+	await _release_action("interact")
+
+
+func test_releasing_entity_overlapping_player_defers_player_collision_until_clear() -> void:
+	var rig := await _make_rig(true, false, false)
+	var player: CharacterBody3D = rig["player"]
+	var grab: PlayerGrab = rig["grab"]
+	var body: RigidBody3D = rig["body"]
+	var entity: PigmentEntity = rig["entity"]
+	var area := _grab_area(entity) as Grabbable
+	area.release_mode = Grabbable.ReleaseMode.FREEZE
+	grab.min_hold_distance = 0.0
+
+	await _press_action("interact")
+	await _release_action("interact")
+	grab.hold_distance = 0.0
+	_place_body(body, player.global_position + Vector3(0.0, 0.9, 0.0))
+	await get_tree().physics_frame
+
+	await _press_action("interact")
+	await _release_action("interact")
+	assert_bool(grab.is_holding()).is_false()
+	assert_bool(grab.is_ignoring_body(body)).is_true()
+	assert_bool(entity.is_collidable()).is_true()
+	assert_bool(_walker_hits(body.global_position)).is_true()
+
+	var exit_hit := player.move_and_collide(Vector3(0.0, 0.0, 2.5))
+	assert_object(exit_hit).is_null()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert_bool(grab.is_ignoring_body(body)).is_false()
+
+	var return_hit := player.move_and_collide(Vector3(0.0, 0.0, -2.5))
+	assert_object(return_hit).is_not_null()
+	assert_object(return_hit.get_collider()).is_same(body)
+
+
+func test_leaving_dissolve_while_holding_override_entity_does_not_push_player() -> void:
+	var rig := await _make_rig(true, true, false)
+	var player: CharacterBody3D = rig["player"]
+	var grab: PlayerGrab = rig["grab"]
+	var body: RigidBody3D = rig["body"]
+	var entity: PigmentEntity = rig["entity"]
+	var mirror := Mirror3D.new()
+
+	entity.set_mirror_link_state(mirror, true, true)
+	await get_tree().physics_frame
+	assert_bool(entity.is_collidable()).is_false()
+
+	await _press_action("interact")
+	await _release_action("interact")
+	assert_bool(grab.is_holding()).is_true()
+	grab.min_hold_distance = 0.0
+	grab.hold_distance = 0.0
+	_place_body(body, player.global_position + Vector3(0.0, 0.9, 0.0))
+	await get_tree().physics_frame
+
+	var player_before := player.global_position
+	entity.set_mirror_link_state(mirror, false, false)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	assert_bool(grab.is_holding()).is_true()
+	assert_bool(entity.is_collidable()).is_true()
+	assert_bool(_walker_hits(body.global_position)).is_true()
+	assert_float(player.global_position.distance_to(player_before)).is_less(0.02)
+
+	# Releasing while still overlapping defers player collision until clear.
+	await _press_action("interact")
+	await _release_action("interact")
+	assert_bool(grab.is_holding()).is_false()
+	assert_bool(grab.is_ignoring_body(body)).is_true()
+
+	player.global_position = Vector3(3.5, 0.0, 0.0)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert_bool(grab.is_ignoring_body(body)).is_false()
+	mirror.free()
+
+
 func _make_rig(grabbable: bool, overrides: bool, hidden: bool) -> Dictionary:
 	_root = Node3D.new()
 	add_child(_root)
@@ -584,3 +781,19 @@ func _press_action(action_name: String) -> void:
 func _release_action(action_name: String) -> void:
 	Input.action_release(action_name)
 	await get_tree().physics_frame
+
+
+func _place_body(body: RigidBody3D, where: Vector3) -> void:
+	var frozen := body.freeze
+	body.freeze = false
+	body.global_position = where
+	body.linear_velocity = Vector3.ZERO
+	body.angular_velocity = Vector3.ZERO
+	PhysicsServer3D.body_set_state(
+		body.get_rid(),
+		PhysicsServer3D.BODY_STATE_TRANSFORM,
+		Transform3D(body.global_basis, where)
+	)
+	PhysicsServer3D.body_set_state(body.get_rid(), PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3.ZERO)
+	body.freeze = frozen
+	body.force_update_transform()

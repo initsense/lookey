@@ -72,9 +72,5 @@ func input_management():
 
 
 func _hips_near_floor() -> bool:
-	var space := cR.get_world_3d().direct_space_state
-	if space == null:
-		return false
 	var from: Vector3 = cR.godot_plush_skin.hips_bone.global_position
-	var query := PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * 1.5, cR.probe_mask)
-	return not space.intersect_ray(query).is_empty()
+	return not cR.cast_ray(from, from + Vector3.DOWN * 1.5).is_empty()

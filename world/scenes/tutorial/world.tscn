@@ -6,6 +6,7 @@
 [ext_resource type="PackedScene" uid="uid://bdiokwvaitqet" path="res://prefabs/tile.glb" id="3_y01xf"]
 [ext_resource type="PackedScene" uid="uid://delu2qjrw6teu" path="res://entities/mirror/mirror.tscn" id="4_5guk6"]
 [ext_resource type="PackedScene" uid="uid://dw53e4sutv5uo" path="res://prefabs/wall.glb" id="4_jnijq"]
+[ext_resource type="Script" uid="uid://briolgcbif223" path="res://entities/grabbable/grabbable.gd" id="5_awug1"]
 [ext_resource type="PackedScene" uid="uid://dcvpnrhqd58kd" path="res://prefabs/wall_door.glb" id="5_sljf7"]
 [ext_resource type="PackedScene" uid="uid://xlm3p8ghg160" path="res://prefabs/traphole.glb" id="8_6crl4"]
 [ext_resource type="PackedScene" uid="uid://d12wymebj74kn" path="res://prefabs/door.glb" id="10_1xtl4"]
@@ -211,6 +212,12 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -18, 1, -5)
 script = ExtResource("10_vf1uf")
 pigment = 4
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
+
+[node name="GrabbableEntity" type="Node3D" parent="Level/traphole2" unique_id=1511859157]
+editor_description = "Lets the player pick up the object this node belongs to, even across mirror states when Overrides Mirrors is on."
+script = ExtResource("5_awug1")
+overrides_mirrors = true
+metadata/_custom_type_script = "uid://briolgcbif223"
 
 [node name="tile_ceiling" parent="Level" unique_id=1339738713 instance=ExtResource("10_awug1")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12, 4, 10)

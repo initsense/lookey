@@ -134,6 +134,7 @@ var _saved_static_mask: int = 0
 var _saved_self_collision_mode: Dictionary = {}
 var _grab_start_position: Vector3 = Vector3.ZERO
 var _body_to_target: Transform3D = Transform3D.IDENTITY
+var _is_grabbed: bool = false
 
 
 ## Resolves the Grabbable node that owns a raycast hit collider.
@@ -189,6 +190,7 @@ func _notification(what: int) -> void:
 
 func _exit_tree() -> void:
 	_leaving = true
+	_is_grabbed = false
 	if Engine.is_editor_hint():
 		return
 	set_grab_enabled(false)
@@ -333,6 +335,11 @@ func can_be_grabbed() -> bool:
 	return can_be_picked_up and _enabled and get_body() != null
 
 
+## True while the player is actively carrying this object.
+func is_grabbed() -> bool:
+	return _is_grabbed
+
+
 ## True when at least one rotation direction is enabled for this object.
 func can_rotate() -> bool:
 	return (can_rotate_horizontally or can_rotate_vertically) and rotate_speed_multiplier > 0.0
@@ -408,6 +415,7 @@ func begin_grab() -> void:
 	var body := get_body()
 	if body == null:
 		return
+	_is_grabbed = true
 	_grab_start_position = body.global_position
 	_make_body_top_level(body)
 	_apply_body_mass(body)
@@ -453,25 +461,29 @@ func hold(target_position: Vector3, target_basis: Basis, delta: float) -> void:
 	PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_TRANSFORM, current)
 	PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, velocity)
 	PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3.ZERO)
+	body.global_transform = current
 	_sync_target_root_to_body(current.origin, target_basis)
 	body.gravity_scale = 0.0
 
 
 ## Releases the body according to its release_mode (fall, float, or freeze), rotation lock, and optional throw velocity.
 func release(extra_velocity: Vector3) -> void:
+	_is_grabbed = false
 	var body := get_body()
 	if body == null:
 		return
 	var rid: RID = body.get_rid()
 	body.lock_rotation = lock_rotation_on_release
 	if release_mode == ReleaseMode.FREEZE:
+		var current := PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_TRANSFORM) as Transform3D
 		PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3.ZERO)
 		PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3.ZERO)
 		body.linear_velocity = Vector3.ZERO
 		body.angular_velocity = Vector3.ZERO
 		body.gravity_scale = 0.0
 		body.freeze = true
-		_sync_target_root_to_body(body.global_position, body.global_basis)
+		body.global_transform = current
+		_sync_target_root_to_body(current.origin, current.basis)
 		return
 	body.freeze = false
 	body.sleeping = false

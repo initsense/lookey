@@ -31,8 +31,13 @@ const MIN_PLANE_DISTANCE: float = 0.05
 const MAX_REFLECTED_VIEWS: int = 8
 ## Viewpoint stored for an unused reflected view, so far away that no mirror camera ever matches it.
 const UNUSED_REFLECTED_OBSERVER: Vector3 = Vector3(1e9, 1e9, 1e9)
+## Lowest width or height (in pixels) any mirror SubViewport will allocate.
+## Godot Forward+ SSAO/SSIL allocates 5 mipmaps on half-resolution depth buffers, requiring >= 32 px.
+const MIN_VIEWPORT_DIMENSION: int = 32
 ## Highest width or height (in pixels) any mirror SubViewport will allocate.
 const MAX_VIEWPORT_DIMENSION: int = 4096
+## Lowest dynamic or reflected resolution scale allowed.
+const MIN_RESOLUTION_SCALE_LIMIT: float = 0.01
 ## Smallest width or height (in UV space, 0..1) a cropped view will shrink to at grazing angles.
 const MIN_UV_SPAN: float = 0.05
 ## Pixel step used to bucket dynamic SubViewport sizes so small camera turns do not reallocate VRAM.
@@ -68,7 +73,7 @@ var player_cam: Camera3D
 @export var always_active: bool = true
 
 @export_category("Cull")
-## Which 3D render layers this mirror's camera can see. Updated automatically when you change the pigment or mirror type.
+## Which 3D render layers this mirror's camera can see. Read-only in the Inspector because it is updated automatically from Pigment and Mirror Type.
 @export_flags_3d_render var cull_mask: int = 0xFFFFF:
 	set(value):
 		cull_mask = value
@@ -82,50 +87,61 @@ var player_cam: Camera3D
 @export var freeze_distance: float = 50.0
 
 @export_category("Resolution")
-## Matches the mirror's sharpness to the player's camera resolution up close and lowers it smoothly with distance. Turn off to use a fixed Pixels Per Unit size instead.
+## Smooths the reflection texture when enabled, or shows crisp pixelated blocks when disabled.
+@export var use_linear_filter: bool = true:
+	set(value):
+		use_linear_filter = value
+		_config_dirty = true
+
+## Matches the mirror's sharpness to the player's camera resolution up close and lowers it smoothly with distance. Turn off to use Fixed Density (Pixels Per Unit) instead.
 @export var dynamic_resolution: bool = true:
 	set(value):
+		var changed: bool = dynamic_resolution != value
 		dynamic_resolution = value
 		_invalidate_resolution_state()
+		if changed:
+			_notify_inspector_changed()
 
-## How close (in meters) to the mirror glass the player must stand for the reflection to render at full camera sharpness (Max Resolution Scale).
+@export_group("Dynamic Scaling")
+## How close (in meters) to the mirror glass the player must stand for the reflection to render at full camera sharpness (Max Resolution Scale). Disabled when Dynamic Resolution is off.
 @export_range(0.0, 200.0, 0.1, "or_greater", "suffix:m") var full_resolution_distance: float = 3.0:
 	set(value):
 		full_resolution_distance = value
 		_invalidate_resolution_state()
 
-## Distance (in meters) from the mirror glass where the reflection reaches its lowest sharpness (Min Resolution Scale).
+## Distance (in meters) from the mirror glass where the reflection reaches its lowest sharpness (Min Resolution Scale). Disabled when Dynamic Resolution is off.
 @export_range(0.1, 500.0, 0.1, "or_greater", "suffix:m") var min_resolution_distance: float = 30.0:
 	set(value):
 		min_resolution_distance = value
 		_invalidate_resolution_state()
 
-## Sharpness up close as a fraction of the camera's screen resolution (1.0 matches the camera pixel-for-pixel).
-@export_range(0.1, 2.0, 0.05) var max_resolution_scale: float = 1.0:
+## Sharpness up close as a fraction of the camera's screen resolution (1.0 matches the camera pixel-for-pixel). Disabled when Dynamic Resolution is off.
+@export_range(0.01, 2.0, 0.01) var max_resolution_scale: float = 1.0:
 	set(value):
 		max_resolution_scale = value
 		_invalidate_resolution_state()
 
-## Lowest sharpness when far away, as a fraction of the camera's screen resolution.
-@export_range(0.05, 1.0, 0.05) var min_resolution_scale: float = 0.25:
+## Lowest sharpness when far away, as a fraction of the camera's screen resolution. Disabled when Dynamic Resolution is off.
+@export_range(0.01, 1.0, 0.01) var min_resolution_scale: float = 0.25:
 	set(value):
 		min_resolution_scale = value
 		_invalidate_resolution_state()
 
-## Number of quality steps between full and minimum sharpness. Stepping keeps the mirror from resizing its texture every single frame while you walk.
+## Number of quality steps between full and minimum sharpness. Stepping keeps the mirror from resizing its texture every single frame while you walk. Disabled when Dynamic Resolution is off.
 @export_range(1, 32, 1) var resolution_steps: int = 8:
 	set(value):
 		resolution_steps = value
 		_invalidate_resolution_state()
 
-## Sharpness multiplier for mirrors seen reflected inside other mirrors, keeping nested reflections fast.
-@export_range(0.1, 1.0, 0.05) var reflected_resolution_scale: float = 0.5:
+## Sharpness multiplier for mirrors seen reflected inside other mirrors, keeping nested reflections fast. Disabled when Dynamic Resolution is off.
+@export_range(0.01, 1.0, 0.01) var reflected_resolution_scale: float = 0.5:
 	set(value):
 		reflected_resolution_scale = value
 		_invalidate_resolution_state()
 
-## Fixed reflection sharpness (pixels per meter of mirror size) used only when Dynamic Resolution is turned off.
-@export var pixels_per_unit: int = 400:
+@export_group("Fixed Density")
+## Fixed reflection sharpness (pixels per meter of mirror size). Disabled while Dynamic Resolution is on.
+@export_range(1, 2048, 1, "or_greater", "suffix:px/m") var pixels_per_unit: int = 400:
 	set(value):
 		pixels_per_unit = value
 		_invalidate_resolution_state()
@@ -140,31 +156,29 @@ var player_cam: Camera3D
 ## Caps how many times per second the direct reflection updates. Set to -1 for unlimited (every frame).
 @export var max_fps: float = -1.0
 
-## Smooths the reflection texture when enabled, or uses pixelated nearest-neighbor filtering when disabled.
-@export var use_linear_filter: bool = true:
-	set(value):
-		use_linear_filter = value
-		_config_dirty = true
-
 ## Subtle tint color applied to the glass reflection.
 @export var color: Color = Color(0.9, 0.97, 0.94):
 	set(value):
 		color = value
 		_config_dirty = true
 
+@export_group("Distortion")
 ## Enables wavy glass distortion on the reflection.
 @export var use_distortion: bool = false:
 	set(value):
+		var changed: bool = use_distortion != value
 		use_distortion = value
 		_config_dirty = true
+		if changed:
+			_notify_inspector_changed()
 
-## How strong the wavy glass distortion looks.
+## How strong the wavy glass distortion looks. Disabled when Use Distortion is off.
 @export_range(0, 100, 0.01) var distortion: float = 0.0:
 	set(value):
 		distortion = value
 		_config_dirty = true
 
-## Noise texture used to create the wavy glass distortion effect.
+## Noise texture used to create the wavy glass distortion effect. Disabled when Use Distortion is off.
 @export var distortion_texture: Texture2D = null:
 	set(value):
 		distortion_texture = value
@@ -175,6 +189,7 @@ var layer_to_affect: int = 1
 
 var _pigment_dirty: bool = true
 var _config_dirty: bool = true
+var _resolution_dirty: bool = true
 var _reflected_pigments: Array[Pigments.Pigment] = []
 var _reflected_slot_keys: PackedStringArray = PackedStringArray()
 var _reflected_observers: PackedVector3Array = PackedVector3Array()
@@ -188,6 +203,7 @@ var _applied_direct_uv_rect: Rect2 = FULL_UV_RECT
 var _time_since_update: float = 0.0
 var _time_update_dirty: bool = true
 var _direct_update_allowed: bool = true
+var _editor_in_frustum: bool = true
 var _has_rendered_direct: bool = false
 var _has_rendered_reflected: bool = false
 
@@ -216,8 +232,10 @@ func _ready() -> void:
 	if not Engine.is_editor_hint():
 		_resolve_player_and_camera()
 		_make_runtime_resources_unique()
-	elif _reflected_quad != null:
-		_reflected_quad.visible = false
+	else:
+		if _reflected_quad != null:
+			_reflected_quad.visible = false
+		_ensure_unique_editor_resources()
 	_configure_mirror_colliders()
 	_sync_collider_size()
 	_collect_reflected_views()
@@ -308,9 +326,9 @@ func prepare_frame(delta: float) -> bool:
 	if not is_instance_valid(active_camera):
 		return false
 
-	# Hidden blocks stay on their own layers. The real-world camera must not draw those layers.
-	Pigments.hide_hidden_entities_from_camera(active_camera)
 	if not Engine.is_editor_hint():
+		# Hidden blocks stay on their own layers. The real-world camera must not draw those layers.
+		Pigments.hide_hidden_entities_from_camera(active_camera)
 		active_camera.set_cull_mask_value(DIRECT_MIRROR_LAYER, true)
 		active_camera.set_cull_mask_value(REFLECTED_MIRROR_LAYER, false)
 
@@ -319,6 +337,9 @@ func prepare_frame(delta: float) -> bool:
 
 	var distance_from_camera: float = global_position.distance_to(active_camera.global_position)
 	if distance_from_camera >= freeze_distance:
+		if _config_dirty:
+			_config_dirty = false
+			_apply_mirror_config()
 		_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		freeze_reflected_view(false)
 		_direct_update_allowed = false
@@ -520,9 +541,13 @@ func _handle_mirror(delta: float) -> void:
 	if not prepare_frame(delta):
 		return
 	if Engine.is_editor_hint():
+		if not _editor_in_frustum or not _direct_update_allowed:
+			_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			return
 		if _mirror_viewport.size != _target_viewport_size:
 			_mirror_viewport.size = _target_viewport_size
 		_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+		_has_rendered_direct = true
 	else:
 		set_direct_viewport_active(true)
 
@@ -699,12 +724,50 @@ func _find_player_body(camera: Camera3D) -> CharacterBody3D:
 
 func _get_active_camera() -> Camera3D:
 	if Engine.is_editor_hint():
-		return Engine.get_singleton(&"EditorInterface").get_editor_viewport_3d().get_camera_3d()
+		if not Engine.has_singleton(&"EditorInterface"):
+			return null
+		var editor_interface: Object = Engine.get_singleton(&"EditorInterface")
+		if editor_interface == null:
+			return null
+		var editor_vp: SubViewport = editor_interface.call(&"get_editor_viewport_3d") as SubViewport
+		return editor_vp.get_camera_3d() if editor_vp != null else null
 	if not is_instance_valid(player_cam):
 		_resolve_player_and_camera()
 	if is_instance_valid(player_cam):
 		return player_cam
 	return get_viewport().get_camera_3d() if get_viewport() != null else null
+
+
+## Duplicates quad mesh and shader material in the editor only when another Mirror3D in the edited
+## scene shares the same resource instance (such as after Cmd+D), avoiding dirtying normal scene opens.
+func _ensure_unique_editor_resources() -> void:
+	if _mirror_quad == null or not is_inside_tree():
+		return
+	var edited_root: Node = get_tree().edited_scene_root
+	if edited_root == null or edited_root == self:
+		return
+	var shared_mesh: bool = false
+	var shared_mat: bool = false
+	for node: Node in edited_root.find_children("*", "Mirror3D", true, false):
+		var other := node as Mirror3D
+		if other == null or other == self or other._mirror_quad == null:
+			continue
+		if _mirror_quad.mesh != null and other._mirror_quad.mesh == _mirror_quad.mesh:
+			shared_mesh = true
+		var other_mat: Material = other._mirror_quad.get_active_material(0)
+		if _shader_material != null and other_mat == _shader_material:
+			shared_mat = true
+		if shared_mesh and shared_mat:
+			break
+	if shared_mesh and _mirror_quad.mesh != null:
+		_mirror_quad.mesh = _mirror_quad.mesh.duplicate()
+	if (shared_mat or shared_mesh) and _shader_material != null:
+		_shader_material = _shader_material.duplicate(true) as ShaderMaterial
+		if _mirror_quad.get_surface_override_material(0) != null:
+			_mirror_quad.set_surface_override_material(0, _shader_material)
+		elif _mirror_quad.mesh is PrimitiveMesh:
+			(_mirror_quad.mesh as PrimitiveMesh).material = _shader_material
+		_config_dirty = true
 
 
 ## Creates unique meshes, materials, and viewports at runtime so multiple mirrors
@@ -784,6 +847,27 @@ func _push_reflected_slot_parameters() -> void:
 	_reflected_shader_material.set_shader_parameter(&"reflected_border_colors", border_colors)
 
 
+func _validate_property(property: Dictionary) -> void:
+	var prop_name: String = property.get("name", "") as String
+	var read_only: bool = false
+	match prop_name:
+		"cull_mask":
+			read_only = true
+		"pixels_per_unit":
+			read_only = dynamic_resolution
+		"full_resolution_distance", "min_resolution_distance", "max_resolution_scale", "min_resolution_scale", "resolution_steps", "reflected_resolution_scale":
+			read_only = not dynamic_resolution
+		"distortion", "distortion_texture":
+			read_only = not use_distortion
+	if read_only:
+		property["usage"] = int(property.get("usage", 0)) | PROPERTY_USAGE_READ_ONLY
+
+
+func _notify_inspector_changed() -> void:
+	if Engine.is_editor_hint():
+		notify_property_list_changed()
+
+
 ## Updates the mirror's target layer, camera cull mask, and frame color to match its pigment and type.
 func _apply_pigment() -> void:
 	_pigment_dirty = false
@@ -792,11 +876,15 @@ func _apply_pigment() -> void:
 		pigment,
 		mirror_type == MirrorType.REVEAL
 	)
-	cull_mask = Pigments.compute_mirror_cull_mask(
+	var new_cull_mask: int = Pigments.compute_mirror_cull_mask(
 		pigment,
 		mirror_type == MirrorType.REVEAL
 	)
+	var mask_changed: bool = cull_mask != new_cull_mask
+	cull_mask = new_cull_mask
 	_config_dirty = true
+	if mask_changed:
+		_notify_inspector_changed()
 
 	if _shader_material != null:
 		_shader_material.set_shader_parameter(&"border_color", Pigments.COLORS[pigment])
@@ -806,6 +894,7 @@ func _apply_pigment() -> void:
 func _invalidate_resolution_state() -> void:
 	_current_resolution_scale = -1.0
 	_current_step_index = -1
+	_resolution_dirty = true
 	_config_dirty = true
 	_time_update_dirty = true
 
@@ -888,8 +977,8 @@ func _update_resolution_scale(distance_from_surface: float) -> float:
 			_time_update_dirty = true
 		return 1.0
 
-	var max_scale: float = clampf(maxf(max_resolution_scale, min_resolution_scale), 0.05, 4.0)
-	var min_scale: float = clampf(minf(min_resolution_scale, max_resolution_scale), 0.05, max_scale)
+	var max_scale: float = clampf(maxf(max_resolution_scale, min_resolution_scale), MIN_RESOLUTION_SCALE_LIMIT, 4.0)
+	var min_scale: float = clampf(minf(min_resolution_scale, max_resolution_scale), MIN_RESOLUTION_SCALE_LIMIT, max_scale)
 	var near_dist: float = maxf(full_resolution_distance, 0.0)
 	var far_dist: float = maxf(min_resolution_distance, near_dist)
 	var steps: int = maxi(resolution_steps, 1)
@@ -927,26 +1016,52 @@ func _update_resolution_scale(distance_from_surface: float) -> float:
 ## Updates distance scale, target/reflected SubViewport sizes, and direct frustum crop UV rect in order.
 func _update_direct_resolution_and_crop(active_camera: Camera3D, observer_position: Vector3) -> void:
 	var surface_distance: float = _distance_to_mirror_surface(active_camera.global_position)
+	var prev_scale: float = _current_resolution_scale
 	_update_resolution_scale(surface_distance)
+	var scale_changed: bool = not is_equal_approx(prev_scale, _current_resolution_scale)
 
 	var cam_vp_size: Vector2i = _get_camera_viewport_size(active_camera)
 	var vp_changed: bool = cam_vp_size != _last_camera_viewport_size
 	_last_camera_viewport_size = cam_vp_size
+	var force_recompute: bool = vp_changed or _resolution_dirty or scale_changed
+
+	if Engine.is_editor_hint():
+		_pending_direct_uv_rect = FULL_UV_RECT
+		var editor_clip: Dictionary = _compute_raw_visible_uv_and_footprint(
+			active_camera,
+			observer_position,
+			cam_vp_size
+		)
+		_editor_in_frustum = bool(editor_clip["in_frustum"])
+		if not _editor_in_frustum:
+			return
+		if not dynamic_resolution:
+			var prev_editor_fixed: Vector2i = _target_viewport_size
+			_apply_fixed_viewport_size()
+			_resolution_dirty = false
+			if _target_viewport_size != prev_editor_fixed:
+				_time_update_dirty = true
+			return
+		var editor_size: Vector2i = _compute_editor_footprint_size(
+			cam_vp_size,
+			editor_clip["raw_px_span"] as Vector2,
+			editor_clip["visible_uv_span"] as Vector2,
+			_current_resolution_scale,
+			force_recompute
+		)
+		_resolution_dirty = false
+		if editor_size != _target_viewport_size or force_recompute:
+			_target_viewport_size = editor_size
+			_reflected_viewport_size = _compute_reflected_dynamic_size(cam_vp_size)
+			_time_update_dirty = true
+		return
 
 	if not dynamic_resolution:
 		_pending_direct_uv_rect = FULL_UV_RECT
 		var prev_fixed: Vector2i = _target_viewport_size
 		_apply_fixed_viewport_size()
+		_resolution_dirty = false
 		if _target_viewport_size != prev_fixed:
-			_time_update_dirty = true
-		return
-
-	if Engine.is_editor_hint():
-		_pending_direct_uv_rect = FULL_UV_RECT
-		var editor_size: Vector2i = _compute_aspect_matched_size(cam_vp_size, _current_resolution_scale)
-		if editor_size != _target_viewport_size or vp_changed:
-			_target_viewport_size = editor_size
-			_reflected_viewport_size = _compute_reflected_dynamic_size(cam_vp_size)
 			_time_update_dirty = true
 		return
 
@@ -963,8 +1078,9 @@ func _update_direct_resolution_and_crop(active_camera: Camera3D, observer_positi
 		cam_vp_size,
 		footprint_px,
 		covers_full_screen,
-		vp_changed
+		force_recompute
 	)
+	_resolution_dirty = false
 	if new_direct_size != _target_viewport_size:
 		_target_viewport_size = new_direct_size
 		_time_update_dirty = true
@@ -985,8 +1101,8 @@ func _compute_quantized_direct_size(
 
 	if covers_full_screen:
 		return Vector2i(
-			clampi(roundi(max_w), 2, MAX_VIEWPORT_DIMENSION),
-			clampi(roundi(max_h), 2, MAX_VIEWPORT_DIMENSION)
+			clampi(roundi(max_w), MIN_VIEWPORT_DIMENSION, MAX_VIEWPORT_DIMENSION),
+			clampi(roundi(max_h), MIN_VIEWPORT_DIMENSION, MAX_VIEWPORT_DIMENSION)
 		)
 
 	var desired_w: float = minf(footprint_px.x * scale_factor, max_w)
@@ -1013,19 +1129,92 @@ func _quantize_dimension_with_hysteresis(
 	cap: int,
 	bypass_hysteresis: bool
 ) -> int:
-	var clamped_cap: int = clampi(cap, 2, MAX_VIEWPORT_DIMENSION)
+	var clamped_cap: int = clampi(cap, MIN_VIEWPORT_DIMENSION, MAX_VIEWPORT_DIMENSION)
+	if desired < float(RESOLUTION_PIXEL_STEP):
+		if bypass_hysteresis or current < MIN_VIEWPORT_DIMENSION:
+			return clampi(roundi(desired), MIN_VIEWPORT_DIMENSION, clamped_cap)
+		var sub_step: int = 16
+		if desired >= float(clamped_cap) - float(sub_step) * 0.5:
+			return clamped_cap
+		var sub_bucket: int = clampi(
+			maxi(MIN_VIEWPORT_DIMENSION, int(ceil(desired / float(sub_step))) * sub_step),
+			MIN_VIEWPORT_DIMENSION,
+			clamped_cap
+		)
+		var sub_hyst: float = 24.0
+		if absf(desired - float(current)) < sub_hyst and current <= clamped_cap:
+			return current
+		return sub_bucket
+
 	if desired >= float(clamped_cap) - float(RESOLUTION_PIXEL_STEP) * 0.5:
 		return clamped_cap
 	var bucket: int = maxi(
 		RESOLUTION_PIXEL_STEP,
 		int(ceil(desired / float(RESOLUTION_PIXEL_STEP))) * RESOLUTION_PIXEL_STEP
 	)
-	bucket = clampi(bucket, 2, clamped_cap)
-	if bypass_hysteresis or current <= 2:
+	bucket = clampi(bucket, MIN_VIEWPORT_DIMENSION, clamped_cap)
+	if bypass_hysteresis or current < MIN_VIEWPORT_DIMENSION:
 		return bucket
 	if absf(desired - float(current)) < float(RESOLUTION_PIXEL_HYSTERESIS) and current <= clamped_cap:
 		return current
 	return bucket
+
+
+func _aspect_height_bounds(aspect: float) -> Vector2i:
+	var safe_aspect: float = maxf(aspect, 0.01)
+	var min_h: int = clampi(
+		maxi(MIN_VIEWPORT_DIMENSION, ceili(float(MIN_VIEWPORT_DIMENSION) / safe_aspect)),
+		MIN_VIEWPORT_DIMENSION,
+		MAX_VIEWPORT_DIMENSION
+	)
+	var max_h: int = clampi(
+		mini(MAX_VIEWPORT_DIMENSION, floori(float(MAX_VIEWPORT_DIMENSION) / safe_aspect)),
+		min_h,
+		MAX_VIEWPORT_DIMENSION
+	)
+	return Vector2i(min_h, max_h)
+
+
+## Computes an aspect-locked SubViewport size for the 3D editor viewport (which keeps FULL_UV_RECT
+## and Camera3D.KEEP_WIDTH so scene materials stay clean) based on the mirror's screen footprint.
+func _compute_editor_footprint_size(
+	cam_vp_size: Vector2i,
+	raw_px_span: Vector2,
+	visible_uv_span: Vector2,
+	scale_factor: float,
+	force_recompute: bool
+) -> Vector2i:
+	var world_size: Vector2 = get_world_size()
+	var aspect: float = maxf(world_size.x, 0.01) / maxf(world_size.y, 0.01)
+	var effective_scale: float = clampf(
+		scale_factor if scale_factor > 0.0 else 1.0,
+		MIN_RESOLUTION_SCALE_LIMIT,
+		4.0
+	)
+	var uv_span_x: float = clampf(visible_uv_span.x, MIN_UV_SPAN, 1.0)
+	var uv_span_y: float = clampf(visible_uv_span.y, MIN_UV_SPAN, 1.0)
+	var uncropped_w: float = raw_px_span.x / uv_span_x
+	var uncropped_h: float = raw_px_span.y / uv_span_y
+	var desired_h: float = maxf(uncropped_h, uncropped_w / aspect) * effective_scale
+
+	var h_bounds: Vector2i = _aspect_height_bounds(aspect)
+	var max_vp_h: float = minf(
+		float(cam_vp_size.y) * effective_scale,
+		(float(cam_vp_size.x) * effective_scale) / aspect
+	)
+	var cap_h: int = clampi(roundi(max_vp_h), h_bounds.x, h_bounds.y)
+	var snapped_h: int = clampi(
+		_quantize_dimension_with_hysteresis(
+			desired_h,
+			_target_viewport_size.y,
+			cap_h,
+			force_recompute or not _has_rendered_direct
+		),
+		h_bounds.x,
+		h_bounds.y
+	)
+	var out_w: int = clampi(roundi(float(snapped_h) * aspect), MIN_VIEWPORT_DIMENSION, MAX_VIEWPORT_DIMENSION)
+	return Vector2i(out_w, snapped_h)
 
 
 func _compute_aspect_matched_size(cam_vp_size: Vector2i, scale_factor: float) -> Vector2i:
@@ -1033,18 +1222,19 @@ func _compute_aspect_matched_size(cam_vp_size: Vector2i, scale_factor: float) ->
 	var w_m: float = maxf(world_size.x, 0.01)
 	var h_m: float = maxf(world_size.y, 0.01)
 	var aspect: float = w_m / h_m
+	var h_bounds: Vector2i = _aspect_height_bounds(aspect)
 	var pixel_budget: float = maxf(
-		4.0,
+		float(MIN_VIEWPORT_DIMENSION * MIN_VIEWPORT_DIMENSION),
 		float(cam_vp_size.x) * float(cam_vp_size.y) * scale_factor * scale_factor
 	)
-	var out_h: int = clampi(roundi(sqrt(pixel_budget / aspect)), 2, MAX_VIEWPORT_DIMENSION)
-	var out_w: int = clampi(roundi(float(out_h) * aspect), 2, MAX_VIEWPORT_DIMENSION)
+	var out_h: int = clampi(roundi(sqrt(pixel_budget / aspect)), h_bounds.x, h_bounds.y)
+	var out_w: int = clampi(roundi(float(out_h) * aspect), MIN_VIEWPORT_DIMENSION, MAX_VIEWPORT_DIMENSION)
 	return Vector2i(out_w, out_h)
 
 
 func _compute_reflected_dynamic_size(cam_vp_size: Vector2i) -> Vector2i:
 	var base_scale: float = _current_resolution_scale if _current_resolution_scale > 0.0 else 1.0
-	var refl_scale: float = clampf(reflected_resolution_scale, 0.05, 1.0) * base_scale
+	var refl_scale: float = clampf(reflected_resolution_scale, MIN_RESOLUTION_SCALE_LIMIT, 1.0) * base_scale
 	return _compute_aspect_matched_size(cam_vp_size, refl_scale)
 
 
@@ -1052,6 +1242,9 @@ func _compute_reflected_dynamic_size(cam_vp_size: Vector2i) -> Vector2i:
 ## - "uv_rect": visible region in shader uv space (with headbob & distortion margin)
 ## - "footprint_px": projected width & height on the camera's viewport in pixels
 ## - "covers_full_screen": true when the mirror fills >= 85% of the screen width or height
+## - "in_frustum": true when any portion of the mirror quad lies inside the camera frustum
+## - "visible_uv_span": raw unpadded UV span of the clipped quad inside the frustum
+## - "raw_px_span": raw unpadded screen pixel span of the clipped quad
 func _compute_raw_visible_uv_and_footprint(
 	active_camera: Camera3D,
 	observer_position: Vector3,
@@ -1063,6 +1256,9 @@ func _compute_raw_visible_uv_and_footprint(
 			"uv_rect": FULL_UV_RECT,
 			"footprint_px": vp_vec,
 			"covers_full_screen": true,
+			"in_frustum": true,
+			"visible_uv_span": Vector2.ONE,
+			"raw_px_span": vp_vec,
 		}
 
 	var world_size: Vector2 = get_world_size()
@@ -1071,6 +1267,9 @@ func _compute_raw_visible_uv_and_footprint(
 			"uv_rect": FULL_UV_RECT,
 			"footprint_px": Vector2(2.0, 2.0),
 			"covers_full_screen": false,
+			"in_frustum": false,
+			"visible_uv_span": Vector2.ONE,
+			"raw_px_span": Vector2(2.0, 2.0),
 		}
 
 	# Throttled mirrors (max_fps >= 0) keep the full quad framed so camera motion between updates
@@ -1105,10 +1304,14 @@ func _compute_raw_visible_uv_and_footprint(
 	# keep the full quad ready at a modest aspect-matched footprint.
 	if poly.is_empty():
 		var fallback_size: Vector2i = _compute_aspect_matched_size(cam_vp_size, 1.0)
+		var fallback_vec := Vector2(float(fallback_size.x), float(fallback_size.y))
 		return {
 			"uv_rect": FULL_UV_RECT,
-			"footprint_px": Vector2(float(fallback_size.x), float(fallback_size.y)),
+			"footprint_px": fallback_vec,
 			"covers_full_screen": false,
+			"in_frustum": false,
+			"visible_uv_span": Vector2.ONE,
+			"raw_px_span": fallback_vec,
 		}
 
 	var signed_distance: float = (observer_position - quad_pos).dot(mirror_normal)
@@ -1159,12 +1362,21 @@ func _compute_raw_visible_uv_and_footprint(
 			px_max.x = maxf(px_max.x, clampf(screen_pt.x, 0.0, vp_vec.x))
 			px_max.y = maxf(px_max.y, clampf(screen_pt.y, 0.0, vp_vec.y))
 
+	var visible_uv_span := Vector2(
+		clampf(uv_max.x - uv_min.x, MIN_UV_SPAN, 1.0),
+		clampf(uv_max.y - uv_min.y, MIN_UV_SPAN, 1.0)
+	)
+	var raw_px_span: Vector2 = vp_vec
 	var footprint_w: float = vp_vec.x
 	var footprint_h: float = vp_vec.y
 	if px_max.x >= px_min.x and px_max.y >= px_min.y:
+		raw_px_span = Vector2(
+			clampf(px_max.x - px_min.x, 2.0, vp_vec.x),
+			clampf(px_max.y - px_min.y, 2.0, vp_vec.y)
+		)
 		# Include a small padding factor corresponding to the UV safety margin.
-		footprint_w = clampf((px_max.x - px_min.x) * 1.08, 2.0, vp_vec.x)
-		footprint_h = clampf((px_max.y - px_min.y) * 1.08, 2.0, vp_vec.y)
+		footprint_w = clampf(raw_px_span.x * 1.08, 2.0, vp_vec.x)
+		footprint_h = clampf(raw_px_span.y * 1.08, 2.0, vp_vec.y)
 
 	var covers_full_screen: bool = (
 		footprint_w >= vp_vec.x * 0.85
@@ -1176,6 +1388,9 @@ func _compute_raw_visible_uv_and_footprint(
 			"uv_rect": FULL_UV_RECT,
 			"footprint_px": Vector2(footprint_w, footprint_h),
 			"covers_full_screen": covers_full_screen,
+			"in_frustum": true,
+			"visible_uv_span": visible_uv_span,
+			"raw_px_span": raw_px_span,
 		}
 
 	# Add safety margin for headbob/camera-offset delta and optional glass distortion.
@@ -1206,6 +1421,9 @@ func _compute_raw_visible_uv_and_footprint(
 		"uv_rect": Rect2(min_u, min_v, max_u - min_u, max_v - min_v),
 		"footprint_px": Vector2(footprint_w, footprint_h),
 		"covers_full_screen": covers_full_screen,
+		"in_frustum": true,
+		"visible_uv_span": visible_uv_span,
+		"raw_px_span": raw_px_span,
 	}
 
 
@@ -1335,10 +1553,22 @@ static func _clip_poly_against_frustum_plane(poly: PackedVector3Array, plane: Pl
 
 func _apply_fixed_viewport_size() -> void:
 	var world_size: Vector2 = get_world_size()
-	var ppu: int = maxi(1, pixels_per_unit)
+	var ppu: float = float(maxi(1, pixels_per_unit))
+	var desired_w: float = maxf(world_size.x, 0.01) * ppu
+	var desired_h: float = maxf(world_size.y, 0.01) * ppu
+	var min_dim: float = minf(desired_w, desired_h)
+	if min_dim < float(MIN_VIEWPORT_DIMENSION):
+		var up_scale: float = float(MIN_VIEWPORT_DIMENSION) / min_dim
+		desired_w *= up_scale
+		desired_h *= up_scale
+	var max_dim: float = maxf(desired_w, desired_h)
+	if max_dim > float(MAX_VIEWPORT_DIMENSION):
+		var down_scale: float = float(MAX_VIEWPORT_DIMENSION) / max_dim
+		desired_w *= down_scale
+		desired_h *= down_scale
 	_target_viewport_size = Vector2i(
-		clampi(int(world_size.x * ppu), 2, MAX_VIEWPORT_DIMENSION),
-		clampi(int(world_size.y * ppu), 2, MAX_VIEWPORT_DIMENSION)
+		clampi(roundi(desired_w), MIN_VIEWPORT_DIMENSION, MAX_VIEWPORT_DIMENSION),
+		clampi(roundi(desired_h), MIN_VIEWPORT_DIMENSION, MAX_VIEWPORT_DIMENSION)
 	)
 	_reflected_viewport_size = _target_viewport_size
 
@@ -1349,7 +1579,11 @@ func _apply_viewport_size() -> void:
 		return
 	var active_cam: Camera3D = _get_active_camera()
 	var cam_vp_size: Vector2i = _get_camera_viewport_size(active_cam)
-	var scale_factor: float = _current_resolution_scale if _current_resolution_scale > 0.0 else clampf(max_resolution_scale, 0.05, 4.0)
+	var scale_factor: float = (
+		_current_resolution_scale
+		if _current_resolution_scale > 0.0
+		else clampf(max_resolution_scale, MIN_RESOLUTION_SCALE_LIMIT, 4.0)
+	)
 	_target_viewport_size = _compute_aspect_matched_size(cam_vp_size, scale_factor)
 	_reflected_viewport_size = _compute_reflected_dynamic_size(cam_vp_size)
 
