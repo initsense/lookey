@@ -1883,7 +1883,8 @@ func test_plain_parent_pigment_child_paints_links_and_restores() -> void:
 	var host := Node3D.new()
 	host.name = "Prop"
 	root.add_child(host)
-	host.global_position = Vector3(0, 1, 0.5)
+	# Start outside the mirror's reflection so the hidden entity is unlinked first.
+	host.global_position = Vector3(40, 1, 0)
 	var mesh := _make_mesh_instance("Crate", BoxMesh.new(), Vector3.ZERO)
 	var original_layers: int = mesh.layers
 	var original_material: Material = mesh.material_override
@@ -1891,7 +1892,6 @@ func test_plain_parent_pigment_child_paints_links_and_restores() -> void:
 	var entity := _add_pigment_child(host, Pigments.Pigment.BLUE, true)
 	await get_tree().process_frame
 	await get_tree().physics_frame
-	interaction._refresh_tracked_entities()
 
 	assert_object(entity.get_parent()).is_same(host)
 	var hidden_layer: int = Pigments.get_entity_layer(Pigments.Pigment.BLUE, true)
@@ -1901,6 +1901,7 @@ func test_plain_parent_pigment_child_paints_links_and_restores() -> void:
 	assert_that(collider).is_not_null()
 	assert_bool(entity.is_collidable()).is_false()
 
+	host.global_position = Vector3(0, 1, 0.5)
 	await _wait_for_link_eval(interaction)
 	assert_bool(entity.is_linked()).is_true()
 	assert_bool(entity.is_affected()).is_true()
@@ -1996,9 +1997,9 @@ func test_unibuilder_mesh_uses_pigment_layers_and_links() -> void:
 	carved.collision_mode = MockSelfCollidingMesh.CollisionMode.CONVEX
 	var entity := _add_pigment_child(carved, Pigments.Pigment.BLUE, true)
 	root.add_child(carved)
-	carved.global_position = Vector3(0, 1, 0.5)
+	# Start outside the mirror's reflection so the hidden entity is unlinked first.
+	carved.global_position = Vector3(40, 1, 0)
 	await get_tree().physics_frame
-	interaction._refresh_tracked_entities()
 
 	assert_bool(carved.get_script() != PIGMENT_ENTITY_SCRIPT).is_true()
 	assert_object(entity.get_parent()).is_same(carved)
@@ -2016,6 +2017,7 @@ func test_unibuilder_mesh_uses_pigment_layers_and_links() -> void:
 	assert_that(carved.get_node_or_null("Collider")).is_null()
 	assert_bool(entity.is_collidable()).is_false()
 
+	carved.global_position = Vector3(0, 1, 0.5)
 	await _wait_for_link_eval(interaction)
 	assert_bool(entity.is_linked()).is_true()
 	assert_bool(entity.is_affected()).is_true()
@@ -2024,6 +2026,58 @@ func test_unibuilder_mesh_uses_pigment_layers_and_links() -> void:
 	assert_bool(_has_layer(body.collision_layer, Pigments.ENTITY_COLLIDER_LAYER)).is_true()
 	assert_bool(_has_layer(carved.collision_layer, 1)).is_false()
 	assert_bool(_has_layer(body.collision_layer, 1)).is_false()
+
+	root.queue_free()
+
+
+func test_entity_placed_after_mirror_in_scene_tree_tracks_and_dissolves() -> void:
+	# Build the whole subtree before adding it to the scene tree, matching a .tscn
+	# where an earlier entity sits above Mirrors and another prop sits below Mirrors.
+	var root := Node3D.new()
+
+	var player: CharacterBody3D = PLAYER_SCENE.instantiate()
+	player.name = "Player"
+	player.position = Vector3(0, 0, -2)
+	root.add_child(player)
+
+	var earlier := Node3D.new()
+	earlier.name = "EarlierProp"
+	earlier.position = Vector3(40, 1, 0)
+	earlier.add_child(_make_mesh_instance("Mesh", BoxMesh.new(), Vector3.ZERO))
+	_add_pigment_child(earlier, Pigments.Pigment.BLUE, false)
+	root.add_child(earlier)
+
+	var mirror: Mirror3D = MIRROR_SCENE.instantiate()
+	mirror.name = "Mirror"
+	mirror.pigment = Pigments.Pigment.BLUE
+	mirror.mirror_type = Mirror3D.MirrorType.DISSOLVE
+	mirror.always_active = true
+	mirror.size = Vector2(4, 3)
+	root.add_child(mirror)
+
+	var later := Node3D.new()
+	later.name = "LaterProp"
+	later.position = Vector3(0, 1, 0.5)
+	later.add_child(_make_mesh_instance("Mesh", BoxMesh.new(), Vector3.ZERO))
+	var later_body := StaticBody3D.new()
+	var later_shape := CollisionShape3D.new()
+	later_shape.shape = BoxShape3D.new()
+	later_body.add_child(later_shape)
+	later.add_child(later_body)
+	var later_entity := _add_pigment_child(later, Pigments.Pigment.BLUE, false)
+	root.add_child(later)
+
+	add_child(root)
+	_place_mirror_glass(mirror, Vector3(0, 1.5, 3), Vector3(0.0, PI, 0.0))
+	var player_cam := player.get_node("CamHolder/Camera3D") as Camera3D
+	player_cam.make_current()
+	var interaction: Node = mirror.get_node("Interaction")
+	interaction.is_mirror_visible = true
+
+	await _wait_for_link_eval(interaction)
+	assert_bool(later_entity.is_linked()).is_true()
+	assert_bool(later_entity.is_affected()).is_true()
+	assert_bool(later_entity.is_collidable()).is_false()
 
 	root.queue_free()
 

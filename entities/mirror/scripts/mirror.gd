@@ -1651,6 +1651,13 @@ func _apply_shader_parameters(material: ShaderMaterial, viewport_texture: Viewpo
 	material.set_shader_parameter(&"use_mirror_texture_linear", use_linear_filter)
 
 
+func _find_frame_node() -> Node3D:
+	for child: Node in get_children():
+		if child is Node3D and (child.name == &"mirror" or child.name.begins_with("mirror_")):
+			return child as Node3D
+	return null
+
+
 ## Ensures Collider stays on layer 12 (entity_collider) with mask 2049 and removes any imported glTF StaticBody3D on layer 1.
 func _configure_mirror_colliders() -> void:
 	var collider := get_node_or_null("Collider") as PhysicsBody3D
@@ -1660,7 +1667,7 @@ func _configure_mirror_colliders() -> void:
 			(1 << (Pigments.WORLD_GEOMETRY_LAYER - 1))
 			| (1 << (Pigments.ENTITY_COLLIDER_LAYER - 1))
 		)
-	var frame_root := get_node_or_null("mirror")
+	var frame_root := _find_frame_node()
 	if frame_root == null:
 		return
 	var extra_bodies: Array[CollisionObject3D] = []
@@ -1687,7 +1694,7 @@ func _sync_collider_size() -> void:
 			box.size = target_size
 	var frame_shape := get_node_or_null("Collider/FrameShape") as CollisionShape3D
 	if frame_shape != null and frame_shape.shape is BoxShape3D:
-		var frame_node := get_node_or_null("mirror") as Node3D
+		var frame_node := _find_frame_node()
 		frame_shape.disabled = frame_node == null or not frame_node.visible
 		var frame_box := frame_shape.shape as BoxShape3D
 		var target_frame_size := Vector3(clamped_x + 0.35, clamped_y + 0.375, 0.375)
