@@ -526,150 +526,169 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -20, 3, 10)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole" unique_id=568631271]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 4
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole2" parent="Level" unique_id=1317416463 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.8660254, 0.50000006, 0, -0.50000006, -0.8660254, -20, 6, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -20, 6, 0)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole2" unique_id=689396440]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 6
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole8" parent="Level" unique_id=1548334523 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.8660254, 0.50000006, 0, -0.50000006, -0.8660254, -16, 6, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -16, 6, 0)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole8" unique_id=1933898258]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 4
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole9" parent="Level" unique_id=705778549 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.8660254, 0.50000006, 0, -0.50000006, -0.8660254, -12, 6, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12, 6, 0)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole9" unique_id=1163819198]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 4
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole10" parent="Level" unique_id=1680901389 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.8660254, 0.50000006, 0, -0.50000006, -0.8660254, -8, 6, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 6, 0)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole10" unique_id=1299432459]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 4
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole3" parent="Level" unique_id=604789741 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.8660254, 0.50000006, 0, -0.50000006, -0.8660254, -24, 6, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -24, 6, 0)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole3" unique_id=349773743]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 6
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole4" parent="Level" unique_id=1855470847 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.8660254, 0.50000006, 0, -0.50000006, -0.8660254, -28, 6, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -28, 6, 0)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole4" unique_id=1043634170]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 6
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole5" parent="Level" unique_id=25002804 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.8660254, 0.50000006, 0, -0.50000006, -0.8660254, -32, 6, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -32, 6, 0)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole5" unique_id=321993136]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 5
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole6" parent="Level" unique_id=1532693700 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.8660254, 0.50000006, 0, -0.50000006, -0.8660254, -36, 6, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -36, 6, 0)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole6" unique_id=919603166]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 5
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole7" parent="Level" unique_id=60368222 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.8660254, 0.50000006, 0, -0.50000006, -0.8660254, -40, 6, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -40, 6, 0)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole7" unique_id=1932833184]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 5
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole11" parent="Level" unique_id=656296648 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.86602545, -0.5, 0, 0.5, -0.86602545, -20, 6, -8)
+transform = Transform3D(1, 0, 0, 0, 1, 5.7620454e-08, 0, -5.7620454e-08, 1, -20, 6, -8)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole11" unique_id=1952816244]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 1
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole12" parent="Level" unique_id=377566 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.86602545, -0.5, 0, 0.5, -0.86602545, -16, 6, -8)
+transform = Transform3D(1, 0, 0, 0, 1, 5.7620454e-08, 0, -5.7620454e-08, 1, -16, 6, -8)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole12" unique_id=646981500]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 3
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole13" parent="Level" unique_id=252092870 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.86602545, -0.5, 0, 0.5, -0.86602545, -12, 6, -8)
+transform = Transform3D(1, 0, 0, 0, 1, 5.7620454e-08, 0, -5.7620454e-08, 1, -12, 6, -8)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole13" unique_id=1716870577]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 3
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole14" parent="Level" unique_id=533777315 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.86602545, -0.5, 0, 0.5, -0.86602545, -8, 6, -8)
+transform = Transform3D(1, 0, 0, 0, 1, 5.7620454e-08, 0, -5.7620454e-08, 1, -8, 6, -8)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole14" unique_id=838456031]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 3
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole15" parent="Level" unique_id=152160408 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.86602545, -0.5, 0, 0.5, -0.86602545, -24, 6, -8)
+transform = Transform3D(1, 0, 0, 0, 1, 5.7620454e-08, 0, -5.7620454e-08, 1, -24, 6, -8)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole15" unique_id=243111294]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 1
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole16" parent="Level" unique_id=172256528 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.86602545, -0.5, 0, 0.5, -0.86602545, -28, 6, -8)
+transform = Transform3D(1, 0, 0, 0, 1, 5.7620454e-08, 0, -5.7620454e-08, 1, -28, 6, -8)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole16" unique_id=1519339653]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 1
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole17" parent="Level" unique_id=363446034 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.86602545, -0.5, 0, 0.5, -0.86602545, -32, 6, -8)
+transform = Transform3D(1, 0, 0, 0, 1, 5.7620454e-08, 0, -5.7620454e-08, 1, -32, 6, -8)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole17" unique_id=1576813803]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 2
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole18" parent="Level" unique_id=1878377960 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.86602545, -0.5, 0, 0.5, -0.86602545, -36, 6, -8)
+transform = Transform3D(1, 0, 0, 0, 1, 5.7620454e-08, 0, -5.7620454e-08, 1, -36, 6, -8)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole18" unique_id=1769996220]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 2
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="traphole19" parent="Level" unique_id=1931320859 instance=ExtResource("8_6crl4")]
-transform = Transform3D(1, 0, 0, 0, -0.86602545, -0.5, 0, 0.5, -0.86602545, -40, 6, -8)
+transform = Transform3D(1, 0, 0, 0, 1, 5.7620454e-08, 0, -5.7620454e-08, 1, -40, 6, -8)
 
 [node name="PigmentEntity" type="Node3D" parent="Level/traphole19" unique_id=1300376631]
 script = ExtResource("10_vf1uf")
+hidden_entity = true
 pigment = 2
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 

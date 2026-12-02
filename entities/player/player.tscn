@@ -337,5 +337,5 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-editor_description = "A hollow circle. It fills when you look at something you can pick up, and a ring appears outside it while you are holding something."
+editor_description = "A hollow circle that grows with the window, with a dark edge so it stays easy to see. It fills when you look at something you can pick up, and a ring appears outside it while you are holding something."
 script = ExtResource("22_cross")
