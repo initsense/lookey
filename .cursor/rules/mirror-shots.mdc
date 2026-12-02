@@ -19,6 +19,7 @@ Canonical source: `docs/design.md`. Mirrors do not reveal or dissolve on their o
 - The shot follows the reflection path through front-facing mirrors. It hits an entity only after at least one bounce.
 - The entity must be pigment-compatible with the RYB mix of the mirrors already bounced (`Pigments.mix_mirror_chain_pigment`).
 - Shooting the entity directly in the real-world does nothing. Shooting its reflection again swaps it back.
+- While the crosshair rests on a reflection that can be shot, a ring in that entity's pigment appears around the circle. The center stays the white grab mark, hollow or filled. Looking away clears the ring.
 - A shot follows at least three mirrors (`MIN_SHOT_DEPTH`) whatever the render depth is.
 
 ## Color-changing mirror

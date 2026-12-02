@@ -18,6 +18,51 @@ func test_tables() -> void:
 		assert_bool(Pigments.COLORS.has(pigment)).is_true()
 
 
+func test_shot_hint_shows_which_way_the_reflection_will_move() -> void:
+	var root := Node3D.new()
+	add_child(root)
+	var player: CharacterBody3D = PLAYER_SCENE.instantiate()
+	player.name = "Player"
+	root.add_child(player)
+	player.global_position = Vector3(0.0, 0.0, -2.0)
+	player.rotation = Vector3.ZERO
+	var camera: Camera3D = player.get_node("CamHolder/Camera3D") as Camera3D
+	camera.make_current()
+	var entity: PigmentEntity = _spawn_object(root, Pigments.Pigment.BLUE, true, Vector3(0.0, 1.2, 0.5))
+	var mirror: Mirror3D = MIRROR_SCENE.instantiate()
+	mirror.name = "Mirror"
+	mirror.pigment = Pigments.Pigment.BLUE
+	mirror.size = Vector2(3.0, 2.5)
+	mirror.always_active = true
+	root.add_child(mirror)
+	_place_mirror_glass(mirror, Vector3(0.0, 1.5, 3.0), Vector3(0.0, PI, 0.0))
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	var hint: ShotHint = player.get_node("Crosshair/ShotHint") as ShotHint
+	var shooter: Node = player.get_node("MirrorShooter")
+	var saved := camera.global_transform
+	camera.look_at_from_position(camera.global_position, mirror.reflect_point(entity.get_world_center()), Vector3.UP)
+	shooter.call(&"refresh_shot_hint")
+	assert_int(hint.aim).is_equal(ShotHint.Aim.INTO_WORLD)
+	assert_that(hint.pigment_color).is_equal(Pigments.COLORS[Pigments.Pigment.BLUE])
+
+	# Step the object off the camera-to-glass line before it becomes solid, or its real body blocks the shot.
+	entity.global_position = Vector3(1.6, 1.2, 1.0)
+	entity.make_manifest()
+	await get_tree().physics_frame
+	camera.look_at_from_position(camera.global_position, mirror.reflect_point(entity.get_world_center()), Vector3.UP)
+	shooter.call(&"refresh_shot_hint")
+	assert_int(hint.aim).is_equal(ShotHint.Aim.INTO_MIRROR)
+
+	entity.global_position = Vector3(40.0, 1.2, 0.5)
+	await get_tree().physics_frame
+	shooter.call(&"refresh_shot_hint")
+	assert_int(hint.aim).is_equal(ShotHint.Aim.NONE)
+	camera.global_transform = saved
+	root.free()
+
+
 func test_pigment_material_files_match_pigment_colors() -> void:
 	for pigment: Pigments.Pigment in Pigments.Pigment.values():
 		assert_bool(PigmentEntity.PIGMENT_MATERIALS.has(pigment)).is_true()

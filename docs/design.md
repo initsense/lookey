@@ -146,6 +146,8 @@ The right mouse button (`shoot_mirror`) shoots the reflection under the crosshai
 
 The shot bounces through mirrors along the reflection path. It uses the mixed pigment of the mirrors it has bounced through. It hits an entity only after at least one bounce, and only when that entity's pigment is compatible. Shooting the entity directly in the real-world does nothing. Shooting it again, by aiming at its reflection, swaps it back.
 
+While the crosshair rests on a reflection that can be shot, a ring in that entity's pigment appears around the circle. The circle in the middle stays white: hollow, or filled when you can pick something up. Looking away clears the ring.
+
 - **In the mirror** (hidden-entity): invisible and non-solid in the real-world, drawn solid in a compatible mirror.
 - **In the world** (manifest-entity): visible and solid in the real-world, drawn semi-transparent in a compatible mirror.
 
