@@ -1,7 +1,7 @@
 @tool
 ## Reusable configuration resource for Mirror3D culling, distance opacity, resolution, and visual settings.
 ## Drop a MirrorPreset onto the "Mirror preset" row at the top of any Mirror3D node's Inspector to apply
-## shared settings without changing that mirror's size, pigment, or mirror type.
+## shared settings without changing that mirror's size, pigment, or color-change settings.
 class_name MirrorPreset
 extends Resource
 
@@ -11,7 +11,8 @@ const DEFAULT_DISTORTION_TEXTURE := preload("res://entities/mirror/presets/defau
 ## Per-instance puzzle and geometry properties intentionally left untouched when applying a preset.
 const EXCLUDED_KEYS: PackedStringArray = [
 	"pigment",
-	"mirror_type",
+	"can_change_color",
+	"color_cycle",
 	"cull_mask",
 	"size",
 ]
@@ -83,7 +84,7 @@ func changes_for(mirror: Node) -> Array:
 	return changes
 
 
-## Applies all stored preset values directly onto mirror while preserving its size, pigment, and mirror_type.
+## Applies all stored preset values directly onto mirror while preserving its size, pigment, and color-change settings.
 func apply_to(mirror: Node) -> void:
 	for change: Dictionary in changes_for(mirror):
 		var node: Object = change["node"]

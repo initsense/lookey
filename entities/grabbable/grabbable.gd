@@ -4,7 +4,7 @@ extends Grabbable
 ## Lets the player pick up the object this node belongs to, and optionally carry it even while a mirror makes it non-solid.
 
 @export_category("Mirrors")
-## The player can also pick this object up while a mirror has made it non-solid. That covers a dissolved manifest object and a hidden object that no reveal-mirror is showing. The object stays non-solid: the player finds it with the crosshair and walks through it.
+## The player can also pick this object up while it is in the mirror (invisible and non-solid). The object stays non-solid: the player finds it with the crosshair and walks through it.
 @export var overrides_mirrors: bool = false:
 	set(value):
 		if overrides_mirrors == value:

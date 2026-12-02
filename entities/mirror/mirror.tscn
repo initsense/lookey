@@ -65,7 +65,7 @@ resource_local_to_scene = true
 size = Vector3(3.25, 2.375, 0.375)
 
 [node name="Mirror" type="Node3D" unique_id=1528812690]
-editor_description = "A planar mirror that reflects the room, matches the player camera's resolution up close, lowers sharpness with distance, and applies reveal or dissolve effects based on its pigment color."
+editor_description = "A planar mirror that reflects the room, matches the player camera's resolution up close, lowers sharpness with distance, and shows compatible colored objects so they can be shot into or out of the world."
 script = ExtResource("1_mtvun")
 cull_mask = 520703
 size = Vector2(2.9, 2)
@@ -242,7 +242,7 @@ layers = 524288
 aabb = AABB(-1.45, -1, -0.05, 2.9, 2, 0.1)
 
 [node name="Interaction" type="Node3D" parent="." unique_id=632032196]
-editor_description = "Checks which colored objects are visible in this mirror and enables or disables their physical collision."
+editor_description = "Remembers whether this mirror is on the player's screen."
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6861395, 0.2751172)
 script = ExtResource("3_inter")
 

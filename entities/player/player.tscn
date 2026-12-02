@@ -1,4 +1,4 @@
-[gd_scene load_steps=34 format=3 uid="uid://8du2atgbgggs"]
+[gd_scene load_steps=35 format=3 uid="uid://8du2atgbgggs"]
 
 [ext_resource type="Script" uid="uid://de2sqbhiahmo6" path="res://addons/golem/scripts/player_character.gd" id="1_ms4x1"]
 [ext_resource type="PackedScene" uid="uid://dmyrflud401tg" path="res://addons/golem/scenes/godot_plush_skin.tscn" id="2_mtsks"]
@@ -21,6 +21,7 @@
 [ext_resource type="Script" uid="uid://bk5cdjr3cyu0a" path="res://addons/golem/scripts/state_machine/slide_state.gd" id="18_slide"]
 [ext_resource type="Script" uid="uid://k7r3kqqxuyjp" path="res://addons/golem/scripts/state_machine/wall_run_state.gd" id="19_wall"]
 [ext_resource type="Script" path="res://entities/player/player_mirror_body.gd" id="20_body"]
+[ext_resource type="Script" path="res://entities/player/mirror_shooter.gd" id="23_shot"]
 [ext_resource type="Script" path="res://addons/golem/grab/player_grab.gd" id="21_grab"]
 [ext_resource type="Script" path="res://addons/golem/grab/crosshair.gd" id="22_cross"]
 
@@ -313,6 +314,10 @@ label_settings = ExtResource("17_c1i0s")
 [node name="PlayerMirrorBody" type="Node" parent="."]
 editor_description = "Shows your body in mirrors and keeps it out of your own view."
 script = ExtResource("20_body")
+
+[node name="MirrorShooter" type="Node" parent="."]
+editor_description = "Right mouse button shoots the colored object you see in a mirror, moving it between the mirror and the room. C changes the color of a mirror that has Can Change Color turned on."
+script = ExtResource("23_shot")
 
 [node name="Grab" type="Node" parent="."]
 process_physics_priority = 10

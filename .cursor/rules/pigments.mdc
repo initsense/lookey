@@ -32,5 +32,5 @@ When a mirror is reflected inside another mirror, their pigments combine along t
 
 - Do not invent extra hues or treat white as a hue.
 - Do not hardcode white entities as incapable of being hidden or affected (legacy assumptions like "white has no invisible variant" are wrong relative to design).
-- Pigment mismatch means linked but not affected (e.g. blue-hidden-object through yellow-reveal-mirror).
+- Pigment mismatch means the mirror does not show or shoot that entity (e.g. a blue object through a yellow mirror).
 - Use design terms (`hue pigment`, `white pigment`) in code and tests.

@@ -367,7 +367,6 @@ metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 [node name="Mirror3" parent="Mirrors" unique_id=828808158 instance=ExtResource("4_5guk6")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 0, 0, 10)
 pigment = 4
-mirror_type = 1
 cull_mask = 223
 dynamic_resolution = false
 pixels_per_unit = 200
@@ -375,7 +374,6 @@ pixels_per_unit = 200
 [node name="Mirror4" parent="Mirrors" unique_id=1528812690 instance=ExtResource("4_5guk6")]
 transform = Transform3D(1.9106855e-15, -1, 4.371139e-08, -4.371139e-08, -4.371139e-08, -1, 1, 0, -4.371139e-08, -18, 9, 10)
 pigment = 4
-mirror_type = 1
 cull_mask = 223
 
 [node name="Mirror2" parent="Mirrors" unique_id=602538006 instance=ExtResource("4_5guk6")]
@@ -397,6 +395,7 @@ cull_mask = 295423
 [node name="Mirror9" parent="Mirrors" unique_id=216481275 instance=ExtResource("4_5guk6")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -42, 0, -2)
 pigment = 4
+can_change_color = true
 cull_mask = 295423
 
 [node name="Mirror8" parent="Mirrors" unique_id=501963748 instance=ExtResource("4_5guk6")]
@@ -434,6 +433,7 @@ transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, -21, 0.40866542, -8)
 [node name="PigmentEntity" type="Node3D" parent="cube_a" unique_id=232931134]
 script = ExtResource("10_vf1uf")
 pigment = 4
+hidden_entity = true
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="cube_a2" parent="." unique_id=743287012 instance=ExtResource("15_6crl4")]
@@ -442,6 +442,7 @@ transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, -20, 0.40866542, -7)
 [node name="PigmentEntity" type="Node3D" parent="cube_a2" unique_id=1948363678]
 script = ExtResource("10_vf1uf")
 pigment = 1
+hidden_entity = true
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="cube_a3" parent="." unique_id=632904803 instance=ExtResource("15_6crl4")]
@@ -450,6 +451,7 @@ transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, -19, 0.40866542, -8)
 [node name="PigmentEntity" type="Node3D" parent="cube_a3" unique_id=1247348256]
 script = ExtResource("10_vf1uf")
 pigment = 2
+hidden_entity = true
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="cube_a4" parent="." unique_id=939784710 instance=ExtResource("15_6crl4")]
@@ -458,6 +460,7 @@ transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, -29, 0.40866542, -8)
 [node name="PigmentEntity" type="Node3D" parent="cube_a4" unique_id=2131102589]
 script = ExtResource("10_vf1uf")
 pigment = 4
+hidden_entity = true
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="cube_a5" parent="." unique_id=272039860 instance=ExtResource("15_6crl4")]
@@ -466,6 +469,7 @@ transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, -28, 0.40866542, -7)
 [node name="PigmentEntity" type="Node3D" parent="cube_a5" unique_id=1717843372]
 script = ExtResource("10_vf1uf")
 pigment = 1
+hidden_entity = true
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="cube_a6" parent="." unique_id=1600024650 instance=ExtResource("15_6crl4")]
@@ -474,6 +478,7 @@ transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, -27, 0.40866542, -8)
 [node name="PigmentEntity" type="Node3D" parent="cube_a6" unique_id=1839024297]
 script = ExtResource("10_vf1uf")
 pigment = 2
+hidden_entity = true
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="cube_a7" parent="." unique_id=549502053 instance=ExtResource("15_6crl4")]
@@ -482,6 +487,7 @@ transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, -37, 0.40866542, -8)
 [node name="PigmentEntity" type="Node3D" parent="cube_a7" unique_id=31227908]
 script = ExtResource("10_vf1uf")
 pigment = 4
+hidden_entity = true
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="cube_a8" parent="." unique_id=133417772 instance=ExtResource("15_6crl4")]
@@ -490,6 +496,7 @@ transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, -36, 0.40866542, -7)
 [node name="PigmentEntity" type="Node3D" parent="cube_a8" unique_id=457392406]
 script = ExtResource("10_vf1uf")
 pigment = 1
+hidden_entity = true
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="cube_a9" parent="." unique_id=1621293172 instance=ExtResource("15_6crl4")]
@@ -498,6 +505,7 @@ transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, -35, 0.40866542, -8)
 [node name="PigmentEntity" type="Node3D" parent="cube_a9" unique_id=1512365963]
 script = ExtResource("10_vf1uf")
 pigment = 2
+hidden_entity = true
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="cube_a13" parent="." unique_id=1743767170 instance=ExtResource("15_6crl4")]
@@ -506,6 +514,7 @@ transform = Transform3D(-2.1855694e-08, 0, 0.5, 0, 0.5, 0, -0.5, 0, -2.1855694e-
 [node name="PigmentEntity" type="Node3D" parent="cube_a13" unique_id=613039643]
 script = ExtResource("10_vf1uf")
 pigment = 4
+hidden_entity = true
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="cube_a14" parent="." unique_id=1089355362 instance=ExtResource("15_6crl4")]
@@ -514,6 +523,7 @@ transform = Transform3D(-2.1855694e-08, 0, 0.5, 0, 0.5, 0, -0.5, 0, -2.1855694e-
 [node name="PigmentEntity" type="Node3D" parent="cube_a14" unique_id=2020173715]
 script = ExtResource("10_vf1uf")
 pigment = 1
+hidden_entity = true
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="cube_a15" parent="." unique_id=1734744231 instance=ExtResource("15_6crl4")]
@@ -522,6 +532,7 @@ transform = Transform3D(-2.1855694e-08, 0, 0.5, 0, 0.5, 0, -0.5, 0, -2.1855694e-
 [node name="PigmentEntity" type="Node3D" parent="cube_a15" unique_id=1196909321]
 script = ExtResource("10_vf1uf")
 pigment = 2
+hidden_entity = true
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="cube_a10" parent="." unique_id=1126358125 instance=ExtResource("15_6crl4")]
@@ -530,6 +541,7 @@ transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, -13, 0.40866542, -8)
 [node name="PigmentEntity" type="Node3D" parent="cube_a10" unique_id=723136097]
 script = ExtResource("10_vf1uf")
 pigment = 4
+hidden_entity = true
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="cube_a11" parent="." unique_id=46726480 instance=ExtResource("15_6crl4")]
@@ -538,6 +550,7 @@ transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, -12, 0.40866542, -7)
 [node name="PigmentEntity" type="Node3D" parent="cube_a11" unique_id=1530200304]
 script = ExtResource("10_vf1uf")
 pigment = 1
+hidden_entity = true
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"
 
 [node name="cube_a12" parent="." unique_id=870122725 instance=ExtResource("15_6crl4")]
@@ -546,4 +559,5 @@ transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, -11, 0.40866542, -8)
 [node name="PigmentEntity" type="Node3D" parent="cube_a12" unique_id=1533897447]
 script = ExtResource("10_vf1uf")
 pigment = 2
+hidden_entity = true
 metadata/_custom_type_script = "uid://oa0eex2hb1c4"

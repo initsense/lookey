@@ -27,6 +27,6 @@ Canonical source: `docs/design.md`. Use its glossary terms in code, comments, te
 
 ## Hard rules
 
-- Never conflate real-world visibility with real-world interactability (hidden can be interactable while invisible; dissolved can be visible while non-interactive).
+- Never conflate real-world visibility with real-world interactability. A hidden-entity is invisible and non-solid. A manifest-entity is visible and solid. `overrides_mirrors` is the only way to carry a hidden-entity, and it stays non-solid.
 - Distinguish real-world state from reflected-world rendering in all code and tests.
 - Prefer design terms (`manifest-entity`, `hidden-entity`, `real-world`, `reflected-world`) over vague synonyms like "ghost" or "invisible variant" unless mapping them explicitly.

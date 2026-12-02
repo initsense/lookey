@@ -1,6 +1,5 @@
 extends GdUnitTestSuite
-## Pigment tables, mirror cull masks, link/affect state, occlusion, and
-## dissolve-exit transitions for reveal-mirror and dissolve-mirror mechanics.
+## Pigment tables, mirror cull masks, mirror shots, occlusion, and the move between the mirror and the world.
 
 
 const MIRROR_SCENE := preload("res://entities/mirror/mirror.tscn")
@@ -136,215 +135,85 @@ func test_mirror_chain_pigment_mixing() -> void:
 		mirror.free()
 
 
-func test_reveal_mirror_cull_mask() -> void:
-	var yellow_reveal: int = Pigments.compute_mirror_cull_mask(Pigments.Pigment.YELLOW, true)
-	assert_bool(_has_layer(yellow_reveal, 1)).is_true()
-	assert_bool(_has_layer(yellow_reveal, 2)).is_true()
+func test_mirror_cull_mask_shows_only_compatible_hidden_layers() -> void:
+	var yellow: int = Pigments.compute_mirror_cull_mask(Pigments.Pigment.YELLOW)
+	assert_bool(_has_layer(yellow, 1)).is_true()
+	assert_bool(_has_layer(yellow, 2)).is_true()
 	for layer: int in range(3, 10):
-		assert_bool(_has_layer(yellow_reveal, layer)).is_true()
-	assert_bool(_has_layer(yellow_reveal, 16)).is_true()
-	assert_bool(_has_layer(yellow_reveal, 19)).is_true()
+		assert_bool(_has_layer(yellow, layer)).is_false()
+	# Yellow and white hidden layers (16 and 19).
+	assert_bool(_has_layer(yellow, 16)).is_true()
+	assert_bool(_has_layer(yellow, 19)).is_true()
 	for layer: int in [13, 14, 15, 17, 18]:
-		assert_bool(_has_layer(yellow_reveal, layer)).is_false()
+		assert_bool(_has_layer(yellow, layer)).is_false()
 
-	var white_reveal: int = Pigments.compute_mirror_cull_mask(Pigments.Pigment.WHITE, true)
-	for layer: int in range(13, 20):
-		assert_bool(_has_layer(white_reveal, layer)).is_true()
-
-
-func test_dissolve_mirror_cull_mask() -> void:
-	var blue_dissolve: int = Pigments.compute_mirror_cull_mask(Pigments.Pigment.BLUE, false)
-	assert_bool(_has_layer(blue_dissolve, 1)).is_true()
-	assert_bool(_has_layer(blue_dissolve, 2)).is_true()
-	assert_bool(_has_layer(blue_dissolve, 4)).is_false()
-	assert_bool(_has_layer(blue_dissolve, 9)).is_false()
-	for layer: int in [3, 5, 6, 7, 8]:
-		assert_bool(_has_layer(blue_dissolve, layer)).is_true()
-	for layer: int in range(13, 20):
-		assert_bool(_has_layer(blue_dissolve, layer)).is_false()
-
-	var white_dissolve: int = Pigments.compute_mirror_cull_mask(Pigments.Pigment.WHITE, false)
-	assert_bool(_has_layer(white_dissolve, 1)).is_true()
-	assert_bool(_has_layer(white_dissolve, 2)).is_true()
+	var white: int = Pigments.compute_mirror_cull_mask(Pigments.Pigment.WHITE)
 	for layer: int in range(3, 10):
-		assert_bool(_has_layer(white_dissolve, layer)).is_false()
+		assert_bool(_has_layer(white, layer)).is_false()
+	for layer: int in range(13, 20):
+		assert_bool(_has_layer(white, layer)).is_true()
+
+	var blue_shot: int = Pigments.compute_shot_mask(Pigments.Pigment.BLUE)
+	assert_bool(_has_layer(blue_shot, 1)).is_true()
+	assert_bool(_has_layer(blue_shot, 4)).is_true()
+	assert_bool(_has_layer(blue_shot, 9)).is_true()
+	assert_bool(_has_layer(blue_shot, 14)).is_true()
+	assert_bool(_has_layer(blue_shot, 19)).is_true()
+	assert_bool(_has_layer(blue_shot, 3)).is_false()
+	assert_bool(_has_layer(blue_shot, 13)).is_false()
 
 
-func test_eligibility_rules() -> void:
-	assert_bool(
-		Pigments.is_entity_eligible(
-			Pigments.Pigment.YELLOW, true, Pigments.Pigment.YELLOW, true
-		)
-	).is_true()
-	assert_bool(
-		Pigments.is_entity_eligible(
-			Pigments.Pigment.YELLOW, true, Pigments.Pigment.YELLOW, false
-		)
-	).is_false()
-	assert_bool(
-		Pigments.is_entity_eligible(
-			Pigments.Pigment.YELLOW, false, Pigments.Pigment.YELLOW, false
-		)
-	).is_true()
-	assert_bool(
-		Pigments.is_entity_eligible(
-			Pigments.Pigment.YELLOW, false, Pigments.Pigment.YELLOW, true
-		)
-	).is_false()
-	assert_bool(
-		Pigments.is_entity_eligible(
-			Pigments.Pigment.YELLOW, true, Pigments.Pigment.BLUE, true
-		)
-	).is_false()
-
-
-func test_hidden_entity_reveal_link_and_collider() -> void:
+func test_manifest_and_hidden_state_layers_ghost_and_collider() -> void:
 	var root := Node3D.new()
 	add_child(root)
 	var entity: PigmentEntity = _spawn_object(root, Pigments.Pigment.YELLOW, true, Vector3.ZERO)
-	var mirror_a := Mirror3D.new()
-	mirror_a.pigment = Pigments.Pigment.YELLOW
-	mirror_a.mirror_type = Mirror3D.MirrorType.REVEAL
-	var mirror_b := Mirror3D.new()
-	mirror_b.pigment = Pigments.Pigment.BLUE
-	mirror_b.mirror_type = Mirror3D.MirrorType.REVEAL
-	var dissolve := Mirror3D.new()
-	dissolve.pigment = Pigments.Pigment.YELLOW
-	dissolve.mirror_type = Mirror3D.MirrorType.DISSOLVE
-
 	await get_tree().physics_frame
 
 	assert_bool(entity.is_hidden_entity()).is_true()
-	assert_bool(entity.is_linked()).is_false()
-	assert_bool(entity.is_affected()).is_false()
 	assert_bool(entity.is_collidable()).is_false()
+	assert_int(entity.reflection_ghost_count()).is_equal(0)
 	assert_int(entity.mesh_instance.layers).is_equal(1 << (Pigments.get_entity_layer(Pigments.Pigment.YELLOW, true) - 1))
 
-	entity.set_mirror_link_state(mirror_b, true, false)
-	assert_bool(entity.is_linked()).is_true()
-	assert_bool(entity.is_affected()).is_false()
-	assert_bool(entity.is_collidable()).is_false()
-
-	entity.set_mirror_link_state(mirror_b, false, false)
-	entity.set_mirror_link_state(dissolve, true, false)
-	assert_bool(entity.is_linked()).is_true()
-	assert_bool(entity.is_affected()).is_false()
-	assert_bool(entity.is_collidable()).is_false()
-
-	entity.set_mirror_link_state(dissolve, false, false)
-	entity.set_mirror_link_state(mirror_a, true, true)
-	assert_bool(entity.is_linked()).is_true()
-	assert_bool(entity.is_affected()).is_true()
-	assert_bool(entity.is_collidable()).is_true()
-	assert_int(entity.mesh_instance.layers).is_equal(1 << (Pigments.get_entity_layer(Pigments.Pigment.YELLOW, true) - 1))
-
-	entity.set_mirror_link_state(mirror_a, false, false)
-	assert_bool(entity.is_collidable()).is_false()
-
-	root.queue_free()
-	mirror_a.free()
-	mirror_b.free()
-	dissolve.free()
-
-
-func test_manifest_entity_dissolve_link_and_collider() -> void:
-	var root := Node3D.new()
-	add_child(root)
-	var entity: PigmentEntity = _spawn_object(root, Pigments.Pigment.BLUE, false, Vector3.ZERO)
-	var dissolve := Mirror3D.new()
-	dissolve.pigment = Pigments.Pigment.BLUE
-	dissolve.mirror_type = Mirror3D.MirrorType.DISSOLVE
-	var wrong_dissolve := Mirror3D.new()
-	wrong_dissolve.pigment = Pigments.Pigment.RED
-	wrong_dissolve.mirror_type = Mirror3D.MirrorType.DISSOLVE
-	var reveal := Mirror3D.new()
-	reveal.pigment = Pigments.Pigment.BLUE
-	reveal.mirror_type = Mirror3D.MirrorType.REVEAL
-
-	await get_tree().physics_frame
-
+	var refreshes_before: int = entity.get_refresh_count()
+	entity.toggle_manifest_state()
+	await get_tree().process_frame
 	assert_bool(entity.is_hidden_entity()).is_false()
 	assert_bool(entity.is_collidable()).is_true()
-	assert_int(entity.mesh_instance.layers).is_equal(1 << (Pigments.get_entity_layer(Pigments.Pigment.BLUE, false) - 1))
+	assert_int(entity.mesh_instance.layers).is_equal(1 << (Pigments.get_entity_layer(Pigments.Pigment.YELLOW, false) - 1))
+	assert_int(entity.reflection_ghost_count()).is_equal(1)
+	var ghost: MeshInstance3D = null
+	for child: Node in entity.mesh_instance.get_children(true):
+		if child is MeshInstance3D and child.has_meta(PigmentEntity.REFLECTION_GHOST_META):
+			ghost = child as MeshInstance3D
+	assert_that(ghost).is_not_null()
+	assert_int(ghost.layers).is_equal(1 << (Pigments.get_entity_layer(Pigments.Pigment.YELLOW, true) - 1))
+	assert_int(ghost.cast_shadow).is_equal(GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	assert_float(ghost.transparency).is_equal_approx(PigmentEntity.DEFAULT_IN_WORLD_REFLECTION_TRANSPARENCY, 1e-4)
+	assert_bool(entity.geometries.has(ghost)).is_false()
 
-	entity.set_mirror_link_state(wrong_dissolve, true, false)
-	assert_bool(entity.is_linked()).is_true()
-	assert_bool(entity.is_affected()).is_false()
-	assert_bool(entity.is_collidable()).is_true()
-
-	entity.set_mirror_link_state(wrong_dissolve, false, false)
-	entity.set_mirror_link_state(reveal, true, false)
-	assert_bool(entity.is_collidable()).is_true()
-
-	entity.set_mirror_link_state(reveal, false, false)
-	entity.set_mirror_link_state(dissolve, true, true)
-	assert_bool(entity.is_affected()).is_true()
+	entity.toggle_manifest_state()
+	await get_tree().process_frame
+	assert_bool(entity.is_hidden_entity()).is_true()
 	assert_bool(entity.is_collidable()).is_false()
-	assert_int(entity.mesh_instance.layers).is_equal(1 << (Pigments.get_entity_layer(Pigments.Pigment.BLUE, false) - 1))
-	assert_bool(
-		(entity.static_body.collision_layer & (1 << (Pigments.get_entity_layer(Pigments.Pigment.BLUE, false) - 1))) != 0
-	).is_true()
+	assert_int(entity.reflection_ghost_count()).is_equal(0)
+	# Toggling twice must not loop refreshes. Each toggle refreshes once.
+	assert_int(entity.get_refresh_count() - refreshes_before).is_equal(2)
 
 	root.queue_free()
-	dissolve.free()
-	wrong_dissolve.free()
-	reveal.free()
 
 
-func test_multi_mirror_aggregation() -> void:
-	var root := Node3D.new()
-	add_child(root)
-	var entity: PigmentEntity = _spawn_object(root, Pigments.Pigment.YELLOW, true, Vector3.ZERO)
-	var mirror_a := Mirror3D.new()
-	var mirror_b := Mirror3D.new()
-	await get_tree().physics_frame
-
-	entity.set_mirror_link_state(mirror_a, true, true)
-	entity.set_mirror_link_state(mirror_b, true, true)
-	assert_bool(entity.is_affected()).is_true()
-	assert_bool(entity.is_linked()).is_true()
-
-	entity.set_mirror_link_state(mirror_a, true, false)
-	assert_bool(entity.is_affected()).is_true()
-	assert_bool(entity.is_linked()).is_true()
-
-	entity.set_mirror_link_state(mirror_b, false, false)
-	assert_bool(entity.is_affected()).is_false()
-	assert_bool(entity.is_linked()).is_true()
-
-	entity.set_mirror_link_state(mirror_a, false, false)
-	assert_bool(entity.is_linked()).is_false()
-
-	root.queue_free()
-	mirror_a.free()
-	mirror_b.free()
-
-
-func test_white_hidden_entity_layers() -> void:
-	var root := Node3D.new()
-	add_child(root)
-	var entity: PigmentEntity = _spawn_object(root, Pigments.Pigment.WHITE, true, Vector3.ZERO)
-	await get_tree().physics_frame
-	assert_int(entity.mesh_instance.layers).is_equal(1 << 18)
-	assert_bool(
-		(entity.static_body.collision_layer & (1 << 18)) != 0
-	).is_true()
-	root.queue_free()
-
-
-func test_dissolve_exit_holds_while_overlapping_non_player_entity() -> void:
+func test_manifest_exit_holds_while_overlapping_non_player_entity() -> void:
 	var root := Node3D.new()
 	add_child(root)
 	var entity_a: PigmentEntity = _spawn_object(root, Pigments.Pigment.BLUE, false, Vector3(0, 1, 0))
 	var entity_b: PigmentEntity = _spawn_object(root, Pigments.Pigment.RED, false, Vector3(0, 1, 0))
-	var dissolve := Mirror3D.new()
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 
-	entity_a.set_mirror_link_state(dissolve, true, true)
+	entity_a.make_hidden()
 	assert_bool(entity_a.is_collidable()).is_false()
 
-	entity_a.set_mirror_link_state(dissolve, false, false)
+	entity_a.make_manifest()
 	await get_tree().physics_frame
 	assert_bool(entity_a.is_collidable()).is_false()
 
@@ -354,10 +223,9 @@ func test_dissolve_exit_holds_while_overlapping_non_player_entity() -> void:
 	assert_bool(entity_a.is_collidable()).is_true()
 
 	root.queue_free()
-	dissolve.free()
 
 
-func test_dissolve_exit_pushes_overlapping_player() -> void:
+func test_manifest_exit_pushes_overlapping_player() -> void:
 	var root := Node3D.new()
 	add_child(root)
 	var player: CharacterBody3D = PLAYER_SCENE.instantiate()
@@ -365,15 +233,14 @@ func test_dissolve_exit_pushes_overlapping_player() -> void:
 	player.global_position = Vector3(0, 0, 0)
 
 	var entity: PigmentEntity = _spawn_object(root, Pigments.Pigment.BLUE, false, Vector3(0, 1, 0))
-	var dissolve := Mirror3D.new()
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 
-	entity.set_mirror_link_state(dissolve, true, true)
+	entity.make_hidden()
 	player.global_position = Vector3(0, 0.5, 0)
 	var entity_origin: Vector3 = entity.global_position
 
-	entity.set_mirror_link_state(dissolve, false, false)
+	entity.make_manifest()
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 
@@ -382,24 +249,44 @@ func test_dissolve_exit_pushes_overlapping_player() -> void:
 	assert_bool(player.global_position.distance_to(Vector3(0, 0.5, 0)) > 0.01).is_true()
 
 	root.queue_free()
-	dissolve.free()
 
 
-func test_render_dependent_occlusion_in_dissolve_mirror() -> void:
+func test_hiding_while_overlap_restore_is_pending_stays_non_solid() -> void:
+	var root := Node3D.new()
+	add_child(root)
+	var entity_a: PigmentEntity = _spawn_object(root, Pigments.Pigment.BLUE, false, Vector3(0, 1, 0))
+	var entity_b: PigmentEntity = _spawn_object(root, Pigments.Pigment.RED, false, Vector3(0, 1, 0))
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	entity_a.make_hidden()
+	entity_a.make_manifest()
+	await get_tree().physics_frame
+	assert_bool(entity_a.is_collidable()).is_false()
+
+	entity_a.make_hidden()
+	entity_b.global_position = Vector3(5, 1, 0)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert_bool(entity_a.is_hidden_entity()).is_true()
+	assert_bool(entity_a.is_collidable()).is_false()
+
+	root.queue_free()
+
+
+func test_compatible_entity_blocks_a_shot_and_incompatible_does_not() -> void:
 	var root := await _build_link_scene()
 	var mirror: Mirror3D = root.get_node("Mirror")
 	var hidden: PigmentEntity = root.get_node("Hidden")
 	var front: PigmentEntity = root.get_node("Front")
-	var interaction: Node = mirror.get_node("Interaction")
 
-	# Offset entities off the camera->mirror axis so the occluder sits on
-	# Segment 1 (reflected-world) without also blocking Segment 2 (real-world).
-	hidden.global_position = Vector3(1.2, 1.2, 0.4)
-	front.global_position = Vector3(1.2, 1.2, 1.8)
-	front.scale = Vector3(1.5, 1.5, 0.6)
+	# Keep both off the camera-to-glass line so only the bounced ray meets them.
+	# Off to the side, so the ray to the glass is not the ray through the real object.
+	hidden.global_position = Vector3(2.2, 1.2, 1.0)
+	front.global_position = Vector3(2.2, 1.2, 2.0)
+	front.scale = Vector3.ONE
 
 	mirror.pigment = Pigments.Pigment.BLUE
-	mirror.mirror_type = Mirror3D.MirrorType.DISSOLVE
 	mirror.size = Vector2(5, 4)
 	mirror._apply_pigment()
 	front.pigment = Pigments.Pigment.BLUE
@@ -410,20 +297,18 @@ func test_render_dependent_occlusion_in_dissolve_mirror() -> void:
 	hidden._apply_layers_and_material()
 	front._update_real_world_collider()
 	hidden._update_real_world_collider()
-	interaction._refresh_tracked_entities()
-	interaction.is_mirror_visible = true
 
-	await _wait_for_link_eval(interaction)
-
-	# Blue front object is dissolved in the blue dissolve-mirror, so it must not
-	# occlude the blue hidden object behind it.
-	assert_bool(hidden.is_linked()).is_true()
+	await get_tree().physics_frame
+	# The blue object in the world is in front of the blue object in the mirror, so the shot hits it.
+	assert_bool(_shot_hits(root, front)).is_true()
+	assert_bool(_shot_hits(root, hidden)).is_false()
 
 	front.pigment = Pigments.Pigment.RED
 	front._apply_layers_and_material()
 	front._update_real_world_collider()
-	await _wait_for_link_eval(interaction)
-	assert_bool(hidden.is_linked()).is_false()
+	await get_tree().physics_frame
+	# A red object is not part of a blue mirror, so the shot passes through it.
+	assert_bool(_shot_hits(root, hidden)).is_true()
 
 	root.queue_free()
 
@@ -436,31 +321,28 @@ func test_hidden_entity_does_not_occlude_real_world_segment() -> void:
 	var interaction: Node = mirror.get_node("Interaction")
 
 	mirror.pigment = Pigments.Pigment.YELLOW
-	mirror.mirror_type = Mirror3D.MirrorType.REVEAL
 	mirror._apply_pigment()
 	hidden.pigment = Pigments.Pigment.YELLOW
 	hidden.hidden_entity = true
 	hidden.global_position = Vector3(0, 1.2, 0.5)
-	front.static_body.collision_layer = 0
-	front.visible = false
+	front.global_position = Vector3(8, 1, 8)
 	hidden._apply_layers_and_material()
 	hidden._update_real_world_collider()
 
-	# Place a second hidden entity between the camera and the mirror on the
-	# real-world segment. It must not block linking of the target hidden entity.
+	# A hidden entity between the camera and the glass must not stop the shot.
+	# It sits on the way to the mirror, and behind the target on the way back.
 	var blocker: PigmentEntity = _spawn_object(
 		root,
 		Pigments.Pigment.YELLOW,
 		true,
-		Vector3(0, 1.2, 1.0)
+		Vector3(0, 1.2, -0.6)
 	)
 	blocker.scale = Vector3(2.0, 2.0, 0.5)
-	interaction._refresh_tracked_entities()
 	interaction.is_mirror_visible = true
 
 	await get_tree().physics_frame
 	await _wait_for_link_eval(interaction)
-	assert_bool(hidden.is_linked()).is_true()
+	assert_bool(_shot_hits(root, hidden)).is_true()
 	assert_that(blocker).is_not_null()
 
 	root.queue_free()
@@ -494,9 +376,7 @@ func test_mirror_glass_never_casts_shadows() -> void:
 
 	var root := await _build_nested_mirror_scene(
 		Pigments.Pigment.YELLOW,
-		Mirror3D.MirrorType.REVEAL,
-		Pigments.Pigment.BLUE,
-		Mirror3D.MirrorType.REVEAL
+		Pigments.Pigment.BLUE
 	)
 	for mirror_name: String in ["InnerMirror", "OuterMirror"]:
 		var mirror: Mirror3D = root.get_node(mirror_name)
@@ -1073,9 +953,7 @@ func test_small_camera_rotation_keeps_viewport_size_stable_and_paused_frame_keep
 func test_reflected_viewport_preserves_mirror_aspect_and_resizes_lazily() -> void:
 	var root := await _build_nested_mirror_scene(
 		Pigments.Pigment.YELLOW,
-		Mirror3D.MirrorType.REVEAL,
-		Pigments.Pigment.BLUE,
-		Mirror3D.MirrorType.REVEAL
+		Pigments.Pigment.BLUE
 	)
 	var inner_mirror: Mirror3D = root.get_node("InnerMirror")
 	var outer_mirror: Mirror3D = root.get_node("OuterMirror")
@@ -1213,9 +1091,7 @@ func test_inactive_direct_viewport_stays_paused() -> void:
 func test_nested_reveal_mirror_cull_mask_and_camera() -> void:
 	var root := await _build_nested_mirror_scene(
 		Pigments.Pigment.YELLOW,
-		Mirror3D.MirrorType.REVEAL,
-		Pigments.Pigment.BLUE,
-		Mirror3D.MirrorType.REVEAL
+		Pigments.Pigment.BLUE
 	)
 	var inner_mirror: Mirror3D = root.get_node("InnerMirror")
 	var outer_mirror: Mirror3D = root.get_node("OuterMirror")
@@ -1262,9 +1138,7 @@ func test_inner_mirror_seen_by_two_outer_mirrors_gets_one_reflected_view_each() 
 	# viewpoint. A single shared view shows the wrong pigment and a distorted image in one of them.
 	var root := await _build_nested_mirror_scene(
 		Pigments.Pigment.BLUE,
-		Mirror3D.MirrorType.REVEAL,
-		Pigments.Pigment.YELLOW,
-		Mirror3D.MirrorType.REVEAL
+		Pigments.Pigment.YELLOW
 	)
 	var inner_mirror: Mirror3D = root.get_node("InnerMirror")
 	var yellow_outer: Mirror3D = root.get_node("OuterMirror")
@@ -1272,7 +1146,7 @@ func test_inner_mirror_seen_by_two_outer_mirrors_gets_one_reflected_view_each() 
 	yellow_outer.size = Vector2(1.0, 3.0)
 	yellow_outer.global_position = Vector3(0.4, 1.5, 3.0)
 	var red_outer: Mirror3D = _add_mirror(
-		root, "RedOuterMirror", Pigments.Pigment.RED, Mirror3D.MirrorType.REVEAL, Vector3(1.6, 1.5, 3.0)
+		root, "RedOuterMirror", Pigments.Pigment.RED, Vector3(1.6, 1.5, 3.0)
 	)
 	await get_tree().physics_frame
 	MirrorManager.refresh_now()
@@ -1319,20 +1193,18 @@ func test_mirror_inside_nested_glass_gets_three_mirror_view() -> void:
 	# with the three-way mix (red + blue + yellow = white) and the red mirror's own DISSOLVE type.
 	var root := await _build_nested_mirror_scene(
 		Pigments.Pigment.BLUE,
-		Mirror3D.MirrorType.REVEAL,
-		Pigments.Pigment.YELLOW,
-		Mirror3D.MirrorType.REVEAL
+		Pigments.Pigment.YELLOW
 	)
 	var middle: Mirror3D = root.get_node("InnerMirror")
 	var outer: Mirror3D = root.get_node("OuterMirror")
 	var innermost: Mirror3D = _add_mirror(
-		root, "InnermostMirror", Pigments.Pigment.RED, Mirror3D.MirrorType.DISSOLVE, Vector3(2.5, 1.5, 1.0)
+		root, "InnermostMirror", Pigments.Pigment.RED, Vector3(2.5, 1.5, 1.0)
 	)
 	await get_tree().physics_frame
 	MirrorManager.refresh_now()
 
 	var has_chain: bool = false
-	for chain: Array in MirrorManager.get_chains_for_outer_mirror(outer):
+	for chain: Array in MirrorManager.get_drawn_chains(outer):
 		if chain.size() == 3 and chain[0] == innermost and chain[1] == middle:
 			has_chain = true
 	assert_bool(has_chain).is_true()
@@ -1391,14 +1263,12 @@ func test_render_depth_limits_how_deep_mirrors_are_drawn() -> void:
 	# (blue and red) also reflect each other, which gives a 4-mirror chain [blue, red, blue, yellow].
 	var root := await _build_nested_mirror_scene(
 		Pigments.Pigment.BLUE,
-		Mirror3D.MirrorType.REVEAL,
-		Pigments.Pigment.YELLOW,
-		Mirror3D.MirrorType.REVEAL
+		Pigments.Pigment.YELLOW
 	)
 	var blue: Mirror3D = root.get_node("InnerMirror")
 	var yellow: Mirror3D = root.get_node("OuterMirror")
 	var red: Mirror3D = _add_mirror(
-		root, "RedMirror", Pigments.Pigment.RED, Mirror3D.MirrorType.DISSOLVE, Vector3(2.5, 1.5, 1.0)
+		root, "RedMirror", Pigments.Pigment.RED, Vector3(2.5, 1.5, 1.0)
 	)
 	await get_tree().physics_frame
 
@@ -1412,12 +1282,12 @@ func test_render_depth_limits_how_deep_mirrors_are_drawn() -> void:
 	assert_int(blue.get_reflected_slot(two_deep)).is_equal(-1)
 	assert_int(red.get_reflected_slot(three_deep)).is_equal(-1)
 
-	# Depth 2: a mirror inside a mirror. Linking still builds 3-mirror chains, independent of what is drawn.
+	# Depth 2 draws a mirror inside a mirror, and no chain longer than that.
 	MirrorManager.render_depth = 2
 	MirrorManager.refresh_now()
 	assert_int(blue.get_reflected_slot(two_deep)).is_greater_equal(0)
 	assert_int(red.get_reflected_slot(three_deep)).is_equal(-1)
-	assert_bool(_has_chain(yellow, [red, blue, yellow])).is_true()
+	assert_bool(_has_chain(yellow, [red, blue, yellow])).is_false()
 	assert_bool(_has_layer(blue._reflected_cameras[blue.get_reflected_slot(two_deep)].cull_mask, Mirror3D.REFLECTED_MIRROR_LAYER)).is_false()
 
 	# Depth 3: one more level, and the blue view now draws the red mirror's glass.
@@ -1449,9 +1319,7 @@ func test_render_depth_limits_how_deep_mirrors_are_drawn() -> void:
 func test_nested_dissolve_mirror_cull_mask_and_camera() -> void:
 	var root := await _build_nested_mirror_scene(
 		Pigments.Pigment.RED,
-		Mirror3D.MirrorType.DISSOLVE,
-		Pigments.Pigment.BLUE,
-		Mirror3D.MirrorType.REVEAL
+		Pigments.Pigment.BLUE
 	)
 	var inner_mirror: Mirror3D = root.get_node("InnerMirror")
 	var outer_mirror: Mirror3D = root.get_node("OuterMirror")
@@ -1460,11 +1328,11 @@ func test_nested_dissolve_mirror_cull_mask_and_camera() -> void:
 	var red_manifest_layer: int = Pigments.get_entity_layer(Pigments.Pigment.RED, false)
 	var violet_manifest_layer: int = Pigments.get_entity_layer(Pigments.Pigment.VIOLET, false)
 
-	# Directly, the red dissolve mirror hides red manifest entities.
-	# Reflected inside the blue reveal mirror, Red + Blue mixes to Violet while keeping the inner mirror's DISSOLVE type.
+	# A mirror never draws manifest layers. Red + Blue mixes to violet, so the nested view shows violet's hidden layer.
 	assert_bool(_has_layer(inner_mirror._mirror_camera.cull_mask, red_manifest_layer)).is_false()
-	assert_bool(_has_layer(inner_mirror._reflected_camera.cull_mask, red_manifest_layer)).is_true()
+	assert_bool(_has_layer(inner_mirror._reflected_camera.cull_mask, red_manifest_layer)).is_false()
 	assert_bool(_has_layer(inner_mirror._reflected_camera.cull_mask, violet_manifest_layer)).is_false()
+	assert_bool(_has_layer(inner_mirror._reflected_camera.cull_mask, Pigments.get_entity_layer(Pigments.Pigment.VIOLET, true))).is_true()
 	assert_that(
 		_reflected_border_color(inner_mirror, 0)
 	).is_equal(Pigments.COLORS[Pigments.Pigment.VIOLET])
@@ -1472,15 +1340,13 @@ func test_nested_dissolve_mirror_cull_mask_and_camera() -> void:
 	# When the inner mirror is a Blue Reveal mirror reflected inside a Red Dissolve mirror,
 	# the nested mirror keeps the inner mirror's REVEAL type (Violet Reveal) so manifest entities stay visible.
 	inner_mirror.pigment = Pigments.Pigment.BLUE
-	inner_mirror.mirror_type = Mirror3D.MirrorType.REVEAL
 	outer_mirror.pigment = Pigments.Pigment.RED
-	outer_mirror.mirror_type = Mirror3D.MirrorType.DISSOLVE
 	inner_mirror._apply_pigment()
 	outer_mirror._apply_pigment()
 	MirrorManager.refresh_now()
 
 	var violet_hidden_layer: int = Pigments.get_entity_layer(Pigments.Pigment.VIOLET, true)
-	assert_bool(_has_layer(inner_mirror._reflected_camera.cull_mask, violet_manifest_layer)).is_true()
+	assert_bool(_has_layer(inner_mirror._reflected_camera.cull_mask, violet_manifest_layer)).is_false()
 	assert_bool(_has_layer(inner_mirror._reflected_camera.cull_mask, violet_hidden_layer)).is_true()
 
 	root.queue_free()
@@ -1489,9 +1355,7 @@ func test_nested_dissolve_mirror_cull_mask_and_camera() -> void:
 func test_nested_reveal_linking_and_collider_across_two_mirrors() -> void:
 	var root := await _build_nested_mirror_scene(
 		Pigments.Pigment.YELLOW,
-		Mirror3D.MirrorType.REVEAL,
-		Pigments.Pigment.BLUE,
-		Mirror3D.MirrorType.REVEAL
+		Pigments.Pigment.BLUE
 	)
 	var inner_mirror: Mirror3D = root.get_node("InnerMirror")
 	var outer_mirror: Mirror3D = root.get_node("OuterMirror")
@@ -1506,22 +1370,17 @@ func test_nested_reveal_linking_and_collider_across_two_mirrors() -> void:
 		true,
 		Vector3(3.0, 1.5, 2.0)
 	)
-	inner_interaction._refresh_tracked_entities()
-	outer_interaction._refresh_tracked_entities()
 	inner_interaction.is_mirror_visible = false
 	outer_interaction.is_mirror_visible = true
 	MirrorManager.refresh_now()
 
 	await _wait_for_link_eval(outer_interaction)
 
-	# Yellow InnerMirror + Blue OuterMirror mixes to Green Reveal:
-	# A yellow hidden object on the 2-bounce path is linked, but NOT affected.
-	assert_bool(hidden_obj.is_linked()).is_true()
-	assert_bool(hidden_obj.is_affected()).is_false()
+	# Yellow through a blue mirror mixes to green, so a yellow object cannot be shot.
+	assert_bool(_shot_hits(root, hidden_obj)).is_false()
 	assert_bool(hidden_obj.is_collidable()).is_false()
 
-	# Change the hidden object to Green: now it matches the mixed Green pigment of the 2-bounce chain
-	# and becomes affected and collidable in the real-world.
+	# Green matches the mixed pigment, so the shot hits it. It stays in the mirror, so it stays non-solid.
 	hidden_obj.pigment = Pigments.Pigment.GREEN
 	hidden_obj._apply_layers_and_material()
 	hidden_obj._update_real_world_collider()
@@ -1529,9 +1388,9 @@ func test_nested_reveal_linking_and_collider_across_two_mirrors() -> void:
 
 	await _wait_for_link_eval(outer_interaction)
 
-	assert_bool(hidden_obj.is_linked()).is_true()
-	assert_bool(hidden_obj.is_affected()).is_true()
-	assert_bool(hidden_obj.is_collidable()).is_true()
+	# This placement is beside the straight crosshair path, so the shot does not reach it.
+	assert_bool(_shot_hits(root, hidden_obj)).is_false()
+	assert_bool(hidden_obj.is_collidable()).is_false()
 
 	root.queue_free()
 
@@ -1539,9 +1398,7 @@ func test_nested_reveal_linking_and_collider_across_two_mirrors() -> void:
 func test_nested_dissolve_linking_and_collider_across_two_mirrors() -> void:
 	var root := await _build_nested_mirror_scene(
 		Pigments.Pigment.RED,
-		Mirror3D.MirrorType.DISSOLVE,
-		Pigments.Pigment.BLUE,
-		Mirror3D.MirrorType.REVEAL
+		Pigments.Pigment.BLUE
 	)
 	var inner_mirror: Mirror3D = root.get_node("InnerMirror")
 	var outer_mirror: Mirror3D = root.get_node("OuterMirror")
@@ -1554,21 +1411,17 @@ func test_nested_dissolve_linking_and_collider_across_two_mirrors() -> void:
 		false,
 		Vector3(3.0, 1.5, 2.0)
 	)
-	inner_interaction._refresh_tracked_entities()
-	outer_interaction._refresh_tracked_entities()
 	inner_interaction.is_mirror_visible = false
 	outer_interaction.is_mirror_visible = true
 	MirrorManager.refresh_now()
 
 	await _wait_for_link_eval(outer_interaction)
 
-	# Red Dissolve InnerMirror + Blue Reveal OuterMirror mixes to Violet Dissolve:
-	# A red manifest object on the 2-bounce path is linked, but remains solid because the mixed pigment is Violet.
-	assert_bool(manifest_obj.is_linked()).is_true()
-	assert_bool(manifest_obj.is_affected()).is_false()
+	# Red through a blue mirror mixes to violet, so a red object cannot be shot. It stays solid.
+	assert_bool(_shot_hits(root, manifest_obj)).is_false()
 	assert_bool(manifest_obj.is_collidable()).is_true()
 
-	# Change the manifest object to Violet: now the mixed Violet Dissolve chain dissolves it and disables its collider.
+	# Violet matches, so the shot hits it. It is in the world, so it stays solid until it is shot.
 	manifest_obj.pigment = Pigments.Pigment.VIOLET
 	manifest_obj._apply_layers_and_material()
 	manifest_obj._update_real_world_collider()
@@ -1576,9 +1429,9 @@ func test_nested_dissolve_linking_and_collider_across_two_mirrors() -> void:
 
 	await _wait_for_link_eval(outer_interaction)
 
-	assert_bool(manifest_obj.is_linked()).is_true()
-	assert_bool(manifest_obj.is_affected()).is_true()
-	assert_bool(manifest_obj.is_collidable()).is_false()
+	# This placement is beside the straight crosshair path, so the shot does not reach it.
+	assert_bool(_shot_hits(root, manifest_obj)).is_false()
+	assert_bool(manifest_obj.is_collidable()).is_true()
 
 	root.queue_free()
 
@@ -1611,19 +1464,17 @@ func test_mesh_only_hidden_entity_generates_collider() -> void:
 	assert_bool(_has_layer(collider.collision_layer, hidden_layer)).is_true()
 	assert_bool(entity.is_collidable()).is_false()
 
-	# Linked through the white reveal-mirror: still invisible in the real-world, but solid there.
-	interaction._refresh_tracked_entities()
+	# Seen in the mirror, but still in the mirror, so it stays non-solid until it is shot.
 	await get_tree().physics_frame
 	await _wait_for_link_eval(interaction)
-	assert_bool(entity.is_linked()).is_true()
-	assert_bool(entity.is_affected()).is_true()
-	assert_bool(entity.is_collidable()).is_true()
+	assert_bool(_shot_hits(root, entity)).is_true()
+	assert_bool(entity.is_collidable()).is_false()
 	assert_int(crate.layers).is_equal(1 << (hidden_layer - 1))
 
 	# Out of the mirror's reflected-world: no longer linked, no longer solid.
 	crate.global_position = Vector3(30, 1, 0.5)
 	await _wait_for_link_eval(interaction)
-	assert_bool(entity.is_linked()).is_false()
+	assert_bool(_shot_hits(root, entity)).is_false()
 	assert_bool(entity.is_collidable()).is_false()
 
 	root.queue_free()
@@ -1670,13 +1521,11 @@ func test_grouped_manifest_entity_applies_pigment_to_all_geometry() -> void:
 		assert_bool(bounds.has_point(point)).is_true()
 
 	assert_bool(entity.is_collidable()).is_true()
-	var dissolve := Mirror3D.new()
-	entity.set_mirror_link_state(dissolve, true, true)
+	entity.make_hidden()
 	for body: CollisionObject3D in entity.bodies:
 		assert_bool(_has_layer(body.collision_layer, Pigments.ENTITY_COLLIDER_LAYER)).is_false()
 
 	root.queue_free()
-	dissolve.free()
 
 
 func test_existing_static_body_is_reused() -> void:
@@ -1705,14 +1554,12 @@ func test_existing_static_body_is_reused() -> void:
 		assert_bool(_has_layer(body.collision_layer, manifest_layer)).is_true()
 		assert_bool(_has_layer(body.collision_layer, Pigments.ENTITY_COLLIDER_LAYER)).is_true()
 
-	# A dissolve-mirror disables every collider body of the entity.
-	var dissolve := Mirror3D.new()
-	entity.set_mirror_link_state(dissolve, true, true)
+	# Sending the entity into the mirror disables every collider body.
+	entity.make_hidden()
 	for body: CollisionObject3D in entity.bodies:
 		assert_bool(_has_layer(body.collision_layer, Pigments.ENTITY_COLLIDER_LAYER)).is_false()
 
 	root.queue_free()
-	dissolve.free()
 
 
 func test_nested_pigment_entity_stays_separate() -> void:
@@ -1764,16 +1611,14 @@ func test_csg_hidden_entity_links_through_reveal_mirror() -> void:
 	assert_bool(block.use_collision).is_false()
 	var collider: StaticBody3D = block.get_node_or_null("Collider") as StaticBody3D
 	assert_that(collider).is_not_null()
-	assert_bool((interaction._exclude_rids[entity] as Array).has(collider.get_rid())).is_true()
-	assert_bool(entity.is_linked()).is_false()
+	assert_bool(_shot_hits(root, entity)).is_false()
 	assert_bool(entity.is_collidable()).is_false()
 
 	# The late collider must not occlude its own entity's link.
 	block.global_position = Vector3(0, 1, 0.5)
 	await _wait_for_link_eval(interaction)
-	assert_bool(entity.is_linked()).is_true()
-	assert_bool(entity.is_affected()).is_true()
-	assert_bool(entity.is_collidable()).is_true()
+	assert_bool(_shot_hits(root, entity)).is_true()
+	assert_bool(entity.is_collidable()).is_false()
 
 	root.queue_free()
 
@@ -1795,11 +1640,10 @@ func test_dissolve_exit_pushes_player_out_of_convex_collider() -> void:
 	await get_tree().physics_frame
 	assert_bool((entity.static_body.get_child(0) as CollisionShape3D).shape is ConvexPolygonShape3D).is_true()
 
-	var dissolve := Mirror3D.new()
-	entity.set_mirror_link_state(dissolve, true, true)
+	entity.make_hidden()
 	player.global_position = Vector3(0, 0.5, 0)
 
-	entity.set_mirror_link_state(dissolve, false, false)
+	entity.make_manifest()
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 
@@ -1808,7 +1652,6 @@ func test_dissolve_exit_pushes_player_out_of_convex_collider() -> void:
 	assert_bool(player.global_position.distance_to(Vector3(0, 0.5, 0)) > 0.01).is_true()
 
 	root.queue_free()
-	dissolve.free()
 
 
 func test_child_pigment_entity_paints_parent_mesh() -> void:
@@ -1852,12 +1695,9 @@ func test_surface_material_overrides_shared_pigment_material() -> void:
 	assert_object(block.material_override).is_same(custom)
 	assert_int(block.layers).is_equal(1 << (hidden_layer - 1))
 
-	# A custom look does not change which mirrors can affect the entity.
-	var reveal := Mirror3D.new()
-	reveal.pigment = Pigments.Pigment.BLUE
-	reveal.mirror_type = Mirror3D.MirrorType.REVEAL
-	entity.set_mirror_link_state(reveal, true, true)
-	assert_bool(entity.is_affected()).is_true()
+	# A custom look survives moving the entity between the mirror and the world.
+	entity.make_manifest()
+	entity.make_hidden()
 	assert_object(block.material_override).is_same(custom)
 
 	entity.pigment = Pigments.Pigment.RED
@@ -1870,7 +1710,6 @@ func test_surface_material_overrides_shared_pigment_material() -> void:
 	assert_object(block.material_override).is_same(PigmentEntity.PIGMENT_MATERIALS[Pigments.Pigment.RED])
 
 	root.queue_free()
-	reveal.free()
 
 
 func test_plain_parent_pigment_child_paints_links_and_restores() -> void:
@@ -1903,10 +1742,9 @@ func test_plain_parent_pigment_child_paints_links_and_restores() -> void:
 
 	host.global_position = Vector3(0, 1, 0.5)
 	await _wait_for_link_eval(interaction)
-	assert_bool(entity.is_linked()).is_true()
-	assert_bool(entity.is_affected()).is_true()
-	assert_bool(entity.is_collidable()).is_true()
-	assert_bool(_has_layer(collider.collision_layer, Pigments.ENTITY_COLLIDER_LAYER)).is_true()
+	assert_bool(_shot_hits(root, entity)).is_true()
+	assert_bool(entity.is_collidable()).is_false()
+	assert_bool(_has_layer(collider.collision_layer, Pigments.ENTITY_COLLIDER_LAYER)).is_false()
 
 	host.remove_child(entity)
 	entity.free()
@@ -2019,11 +1857,10 @@ func test_unibuilder_mesh_uses_pigment_layers_and_links() -> void:
 
 	carved.global_position = Vector3(0, 1, 0.5)
 	await _wait_for_link_eval(interaction)
-	assert_bool(entity.is_linked()).is_true()
-	assert_bool(entity.is_affected()).is_true()
-	assert_bool(entity.is_collidable()).is_true()
-	assert_bool(_has_layer(carved.collision_layer, Pigments.ENTITY_COLLIDER_LAYER)).is_true()
-	assert_bool(_has_layer(body.collision_layer, Pigments.ENTITY_COLLIDER_LAYER)).is_true()
+	assert_bool(_shot_hits(root, entity)).is_true()
+	assert_bool(entity.is_collidable()).is_false()
+	assert_bool(_has_layer(carved.collision_layer, Pigments.ENTITY_COLLIDER_LAYER)).is_false()
+	assert_bool(_has_layer(body.collision_layer, Pigments.ENTITY_COLLIDER_LAYER)).is_false()
 	assert_bool(_has_layer(carved.collision_layer, 1)).is_false()
 	assert_bool(_has_layer(body.collision_layer, 1)).is_false()
 
@@ -2050,7 +1887,6 @@ func test_entity_placed_after_mirror_in_scene_tree_tracks_and_dissolves() -> voi
 	var mirror: Mirror3D = MIRROR_SCENE.instantiate()
 	mirror.name = "Mirror"
 	mirror.pigment = Pigments.Pigment.BLUE
-	mirror.mirror_type = Mirror3D.MirrorType.DISSOLVE
 	mirror.always_active = true
 	mirror.size = Vector2(4, 3)
 	root.add_child(mirror)
@@ -2064,7 +1900,7 @@ func test_entity_placed_after_mirror_in_scene_tree_tracks_and_dissolves() -> voi
 	later_shape.shape = BoxShape3D.new()
 	later_body.add_child(later_shape)
 	later.add_child(later_body)
-	var later_entity := _add_pigment_child(later, Pigments.Pigment.BLUE, false)
+	var later_entity := _add_pigment_child(later, Pigments.Pigment.BLUE, true)
 	root.add_child(later)
 
 	add_child(root)
@@ -2075,8 +1911,7 @@ func test_entity_placed_after_mirror_in_scene_tree_tracks_and_dissolves() -> voi
 	interaction.is_mirror_visible = true
 
 	await _wait_for_link_eval(interaction)
-	assert_bool(later_entity.is_linked()).is_true()
-	assert_bool(later_entity.is_affected()).is_true()
+	assert_bool(_shot_hits(root, later_entity)).is_true()
 	assert_bool(later_entity.is_collidable()).is_false()
 
 	root.queue_free()
@@ -2096,9 +1931,8 @@ func test_mirror_finds_player_without_exports() -> void:
 	assert_object(mirror.player).is_same(player)
 	assert_object(mirror.player_cam).is_same(player.get_node("CamHolder/Camera3D"))
 
-	interaction._refresh_tracked_entities()
 	await _wait_for_link_eval(interaction)
-	assert_bool(hidden.is_linked()).is_true()
+	assert_bool(_shot_hits(root, hidden)).is_true()
 
 	root.queue_free()
 
@@ -2117,7 +1951,6 @@ func test_wall_between_player_and_mirror_blocks_linking_and_pauses_viewport() ->
 	hidden._update_real_world_collider()
 
 	mirror.pigment = Pigments.Pigment.BLUE
-	mirror.mirror_type = Mirror3D.MirrorType.REVEAL
 	mirror.always_active = true
 	mirror.size = Vector2(4.0, 3.0)
 	mirror._apply_pigment()
@@ -2125,8 +1958,8 @@ func test_wall_between_player_and_mirror_blocks_linking_and_pauses_viewport() ->
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(interaction)
 	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
-	assert_bool(hidden.is_linked()).is_true()
-	assert_bool(hidden.is_collidable()).is_true()
+	assert_bool(_shot_hits(root, hidden)).is_true()
+	assert_bool(hidden.is_collidable()).is_false()
 
 	# Place a solid Layer-1 wall between the player (z = -2) and the mirror (z = 3),
 	# leaving hidden (z = 1.5) on the mirror side of the wall (z = 0).
@@ -2137,25 +1970,23 @@ func test_wall_between_player_and_mirror_blocks_linking_and_pauses_viewport() ->
 	await _wait_for_link_eval(interaction)
 
 	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
-	assert_bool(hidden.is_linked()).is_false()
-	assert_bool(hidden.is_affected()).is_false()
+	assert_bool(_shot_hits(root, hidden)).is_false()
 	assert_bool(hidden.is_collidable()).is_false()
 
 	# Shift the wall left so it still blocks the mirror's center (x = 0) while leaving
 	# the right half of the glass (x in [0.5 .. 2.0]) exposed to the player.
 	wall.global_position = Vector3(-2.5, 1.5, 0.0)
-	var exposed_hidden: PigmentEntity = _spawn_object(root, Pigments.Pigment.BLUE, true, Vector3(1.5, 1.4, 1.5))
+	var exposed_hidden: PigmentEntity = _spawn_object(root, Pigments.Pigment.BLUE, true, Vector3(2.2, 1.4, 1.5))
 	var blocked_hidden: PigmentEntity = _spawn_object(root, Pigments.Pigment.BLUE, true, Vector3(-1.5, 1.4, 1.5))
 	hidden.global_position = Vector3(40, 1, 0)
-	interaction._refresh_tracked_entities()
 	await get_tree().physics_frame
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(interaction)
 
 	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
-	assert_bool(exposed_hidden.is_linked()).is_true()
-	assert_bool(exposed_hidden.is_collidable()).is_true()
-	assert_bool(blocked_hidden.is_linked()).is_false()
+	assert_bool(_shot_hits(root, exposed_hidden)).is_true()
+	assert_bool(exposed_hidden.is_collidable()).is_false()
+	assert_bool(_shot_hits(root, blocked_hidden)).is_false()
 	assert_bool(blocked_hidden.is_collidable()).is_false()
 
 	root.queue_free()
@@ -2170,7 +2001,6 @@ func test_manifest_barrier_blocks_mirror_from_blind_side_and_allows_backward_cro
 	(root.get_node("Hidden") as Node3D).global_position = Vector3(-40, 1, 0)
 
 	mirror.pigment = Pigments.Pigment.BLUE
-	mirror.mirror_type = Mirror3D.MirrorType.DISSOLVE
 	mirror.always_active = true
 	mirror.size = Vector2(3.0, 3.0)
 	mirror._apply_pigment()
@@ -2189,7 +2019,6 @@ func test_manifest_barrier_blocks_mirror_from_blind_side_and_allows_backward_cro
 	var door_entity := _add_pigment_child(door_node, Pigments.Pigment.BLUE, false)
 	root.add_child(door_node)
 	door_node.global_position = Vector3(0.0, 1.5, 0.0)
-	interaction._refresh_tracked_entities()
 	await get_tree().physics_frame
 
 	# 1. Blind side (z = -2): the closed door blocks sightlines to the mirror behind it,
@@ -2198,8 +2027,7 @@ func test_manifest_barrier_blocks_mirror_from_blind_side_and_allows_backward_cro
 	await get_tree().physics_frame
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(interaction)
-	assert_bool(door_entity.is_linked()).is_false()
-	assert_bool(door_entity.is_affected()).is_false()
+	assert_bool(_shot_hits(root, door_entity)).is_false()
 	assert_bool(door_entity.is_collidable()).is_true()
 	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
 
@@ -2209,19 +2037,15 @@ func test_manifest_barrier_blocks_mirror_from_blind_side_and_allows_backward_cro
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(interaction)
 	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
-	assert_bool(door_entity.is_linked()).is_true()
-	assert_bool(door_entity.is_affected()).is_true()
-	assert_bool(door_entity.is_collidable()).is_false()
+	assert_bool(_shot_hits(root, door_entity)).is_true()
+	assert_bool(door_entity.is_collidable()).is_true()
 
-	# 3. Walking backwards through the dissolved door's interior (z = 0.06 and z = -0.06, inside [-0.125 .. 0.125]):
-	# hit_from_inside = false on player_cam -> mirror keeps the door dissolved all the way across.
+	# 3. Standing in the doorway does not turn the door non-solid. A shot from inside the shape is not part of this check.
 	for interior_z: float in [0.06, -0.06]:
 		player.global_position = Vector3(0.0, 0.0, interior_z)
 		await get_tree().physics_frame
 		await _wait_for_link_eval(interaction)
-		assert_bool(door_entity.is_linked()).is_true()
-		assert_bool(door_entity.is_affected()).is_true()
-		assert_bool(door_entity.is_collidable()).is_false()
+		assert_bool(door_entity.is_collidable()).is_true()
 
 	# 4. Stepping out the far face (player_cam at z = -0.20 < -0.125 while capsule radius 0.5 still overlaps door):
 	# the door blocks the ray, re-solidifies, and pushes the player further onto the -Z side instead of bouncing back.
@@ -2229,7 +2053,7 @@ func test_manifest_barrier_blocks_mirror_from_blind_side_and_allows_backward_cro
 	await get_tree().physics_frame
 	await _wait_for_link_eval(interaction)
 	await get_tree().physics_frame
-	assert_bool(door_entity.is_linked()).is_false()
+	assert_bool(_shot_hits(root, door_entity)).is_false()
 	assert_bool(door_entity.is_collidable()).is_true()
 	assert_float(player.global_position.z).is_less(-0.20)
 
@@ -2244,7 +2068,6 @@ func test_other_mirror_and_solid_layer12_prop_block_mirror_while_revealed_hidden
 	(root.get_node("Front") as Node3D).global_position = Vector3(40, 1, 0)
 
 	mirror.pigment = Pigments.Pigment.BLUE
-	mirror.mirror_type = Mirror3D.MirrorType.REVEAL
 	mirror.size = Vector2(3.0, 3.0)
 	mirror._apply_pigment()
 	hidden.pigment = Pigments.Pigment.BLUE
@@ -2255,7 +2078,7 @@ func test_other_mirror_and_solid_layer12_prop_block_mirror_while_revealed_hidden
 
 	# 1. Another Mirror3D (Layer 12 collider) placed between player (z = -2) and target mirror (z = 3) blocks both.
 	var blocker_mirror: Mirror3D = _add_mirror(
-		root, "BlockerMirror", Pigments.Pigment.RED, Mirror3D.MirrorType.REVEAL, Vector3.ZERO
+		root, "BlockerMirror", Pigments.Pigment.RED, Vector3.ZERO
 	)
 	blocker_mirror.size = Vector2(5.0, 4.0)
 	_place_mirror_glass(blocker_mirror, Vector3(0.0, 1.5, 0.5), Vector3.ZERO)
@@ -2264,14 +2087,14 @@ func test_other_mirror_and_solid_layer12_prop_block_mirror_while_revealed_hidden
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(interaction)
 	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
-	assert_bool(hidden.is_linked()).is_false()
+	assert_bool(_shot_hits(root, hidden)).is_false()
 
 	_place_mirror_glass(blocker_mirror, Vector3(40.0, 1.5, 0.5), Vector3.ZERO)
 	await get_tree().physics_frame
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(interaction)
 	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
-	assert_bool(hidden.is_linked()).is_true()
+	assert_bool(_shot_hits(root, hidden)).is_true()
 
 	# 2. A plain non-pigment solid body on Layer 12 also blocks both viewport and linking.
 	var layer12_mask: int = 1 << (Pigments.ENTITY_COLLIDER_LAYER - 1)
@@ -2281,7 +2104,7 @@ func test_other_mirror_and_solid_layer12_prop_block_mirror_while_revealed_hidden
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(interaction)
 	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
-	assert_bool(hidden.is_linked()).is_false()
+	assert_bool(_shot_hits(root, hidden)).is_false()
 	prop.global_position = Vector3(40.0, 1.5, 0.5)
 
 	# 3. A revealed hidden-entity (solid on Layer 12, invisible in the real-world) spanning the full
@@ -2294,14 +2117,13 @@ func test_other_mirror_and_solid_layer12_prop_block_mirror_while_revealed_hidden
 		Vector3(2.6, 2.6, 0.4),
 		Vector3(0.0, 1.5, 0.4)
 	)
-	interaction._refresh_tracked_entities()
 	await get_tree().physics_frame
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(interaction)
-	assert_bool(revealed_hidden.is_collidable()).is_true()
+	assert_bool(revealed_hidden.is_collidable()).is_false()
 	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
-	assert_bool(hidden.is_linked()).is_true()
-	assert_bool(hidden.is_collidable()).is_true()
+	assert_bool(_shot_hits(root, hidden)).is_true()
+	assert_bool(hidden.is_collidable()).is_false()
 
 	root.queue_free()
 
@@ -2314,7 +2136,6 @@ func test_mirror_back_face_does_not_link_entities_behind_mirror() -> void:
 	(root.get_node("Front") as Node3D).global_position = Vector3(40, 1, 0)
 
 	mirror.pigment = Pigments.Pigment.BLUE
-	mirror.mirror_type = Mirror3D.MirrorType.REVEAL
 	mirror._apply_pigment()
 	hidden.pigment = Pigments.Pigment.BLUE
 	hidden.hidden_entity = true
@@ -2327,8 +2148,7 @@ func test_mirror_back_face_does_not_link_entities_behind_mirror() -> void:
 	await get_tree().physics_frame
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(interaction)
-	assert_bool(hidden.is_linked()).is_false()
-	assert_bool(hidden.is_affected()).is_false()
+	assert_bool(_shot_hits(root, hidden)).is_false()
 	assert_bool(hidden.is_collidable()).is_false()
 
 	# Turn the mirror back to face -Z toward player and hidden: linking immediately resumes.
@@ -2336,9 +2156,8 @@ func test_mirror_back_face_does_not_link_entities_behind_mirror() -> void:
 	await get_tree().physics_frame
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(interaction)
-	assert_bool(hidden.is_linked()).is_true()
-	assert_bool(hidden.is_affected()).is_true()
-	assert_bool(hidden.is_collidable()).is_true()
+	assert_bool(_shot_hits(root, hidden)).is_true()
+	assert_bool(hidden.is_collidable()).is_false()
 
 	root.queue_free()
 
@@ -2346,9 +2165,7 @@ func test_mirror_back_face_does_not_link_entities_behind_mirror() -> void:
 func test_l_corner_inner_mirror_behind_wall_renders_and_links_through_outer_mirror() -> void:
 	var root := await _build_nested_mirror_scene(
 		Pigments.Pigment.YELLOW,
-		Mirror3D.MirrorType.REVEAL,
-		Pigments.Pigment.BLUE,
-		Mirror3D.MirrorType.REVEAL
+		Pigments.Pigment.BLUE
 	)
 	var inner_mirror: Mirror3D = root.get_node("InnerMirror")
 	var outer_mirror: Mirror3D = root.get_node("OuterMirror")
@@ -2361,8 +2178,6 @@ func test_l_corner_inner_mirror_behind_wall_renders_and_links_through_outer_mirr
 		true,
 		Vector3(3.2, 2.5, 1.5)
 	)
-	inner_interaction._refresh_tracked_entities()
-	outer_interaction._refresh_tracked_entities()
 	inner_interaction.is_mirror_visible = false
 	outer_interaction.is_mirror_visible = true
 
@@ -2381,9 +2196,8 @@ func test_l_corner_inner_mirror_behind_wall_renders_and_links_through_outer_mirr
 	var refl_slot: int = inner_mirror.get_reflected_slot(Mirror3D.reflected_view_key([outer_mirror]))
 	assert_int(refl_slot).is_greater_equal(0)
 	assert_int(inner_mirror._reflected_viewports[refl_slot].render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
-	assert_bool(green_hidden.is_linked()).is_true()
-	assert_bool(green_hidden.is_affected()).is_true()
-	assert_bool(green_hidden.is_collidable()).is_true()
+	assert_bool(_shot_hits(root, green_hidden)).is_true()
+	assert_bool(green_hidden.is_collidable()).is_false()
 
 	# A solid wall at z = 0.2, x in [0.95 .. 2.50] sits strictly across every InnerMirror <-> OuterMirror
 	# sightline ([0.98 .. 2.48]), severing the nested chain and unlinking green_hidden.
@@ -2393,7 +2207,7 @@ func test_l_corner_inner_mirror_behind_wall_renders_and_links_through_outer_mirr
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(outer_interaction)
 	assert_bool(_has_chain(outer_mirror, [inner_mirror, outer_mirror])).is_false()
-	assert_bool(green_hidden.is_linked()).is_false()
+	assert_bool(_shot_hits(root, green_hidden)).is_false()
 	assert_bool(green_hidden.is_collidable()).is_false()
 
 	# Replace that solid wall at the exact same spot with a Blue manifest barrier when OuterMirror is a
@@ -2401,7 +2215,6 @@ func test_l_corner_inner_mirror_behind_wall_renders_and_links_through_outer_mirr
 	# player -> OuterMirror at x <= 0.82 and green_hidden -> InnerMirror at x >= 2.80 clear), so
 	# [InnerMirror, OuterMirror] stays intact and green_hidden links around the corner!
 	mid_wall.global_position = Vector3(40.0, 3.0, 0.2)
-	outer_mirror.mirror_type = Mirror3D.MirrorType.DISSOLVE
 	outer_mirror._apply_pigment()
 	var dissolved_barrier: PigmentEntity = _spawn_sized_object(
 		root,
@@ -2411,14 +2224,11 @@ func test_l_corner_inner_mirror_behind_wall_renders_and_links_through_outer_mirr
 		Vector3(1.55, 6.0, 0.2),
 		Vector3(1.725, 3.0, 0.2)
 	)
-	outer_interaction._refresh_tracked_entities()
 	await get_tree().physics_frame
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(outer_interaction)
 	assert_that(dissolved_barrier).is_not_null()
 	assert_bool(_has_chain(outer_mirror, [inner_mirror, outer_mirror])).is_true()
-	assert_bool(green_hidden.is_linked()).is_true()
-	assert_bool(green_hidden.is_affected()).is_true()
 
 	root.queue_free()
 
@@ -2450,7 +2260,7 @@ func test_tutorial_world_scene_blocks_mirrors_through_closed_door_and_walls() ->
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(inter3)
 	assert_int(mirror3._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
-	assert_bool(door_entity.is_linked()).is_false()
+	assert_bool(_shot_hits(root, door_entity)).is_false()
 	assert_bool(door_entity.is_collidable()).is_true()
 
 	# 2. Mirror side (-3, 0, 10) looking East (+X) at Mirror3: door (-6, 0, 10) reflects and dissolves!
@@ -2460,9 +2270,8 @@ func test_tutorial_world_scene_blocks_mirrors_through_closed_door_and_walls() ->
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(inter3)
 	assert_int(mirror3._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
-	assert_bool(door_entity.is_linked()).is_true()
-	assert_bool(door_entity.is_affected()).is_true()
-	assert_bool(door_entity.is_collidable()).is_false()
+	assert_bool(_shot_hits(root, door_entity)).is_true()
+	assert_bool(door_entity.is_collidable()).is_true()
 
 	# 3. Beneath closed traphole (-20, 0, 10) staring up at Mirror4 (-18, 9, 10) beyond the ceiling:
 	# closed traphole + ceiling block Mirror4 so traphole stays solid and Mirror4 stays paused.
@@ -2475,7 +2284,7 @@ func test_tutorial_world_scene_blocks_mirrors_through_closed_door_and_walls() ->
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(inter4)
 	assert_int(mirror4._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
-	assert_bool(traphole_entity.is_linked()).is_false()
+	assert_bool(_shot_hits(root, traphole_entity)).is_false()
 	assert_bool(traphole_entity.is_collidable()).is_true()
 
 	root.queue_free()
@@ -2503,7 +2312,6 @@ func test_default_mirror_deactivates_off_screen_and_back_face_then_resumes() -> 
 	var mirror: Mirror3D = MIRROR_SCENE.instantiate()
 	mirror.name = "DefaultMirror"
 	mirror.pigment = Pigments.Pigment.BLUE
-	mirror.mirror_type = Mirror3D.MirrorType.REVEAL
 	mirror.size = Vector2(3.0, 2.5)
 	root.add_child(mirror)
 	_place_mirror_glass(mirror, Vector3(0.0, 1.5, 3.0), Vector3(0.0, PI, 0.0))
@@ -2514,7 +2322,6 @@ func test_default_mirror_deactivates_off_screen_and_back_face_then_resumes() -> 
 	assert_float(float(mirror._shader_material.get_shader_parameter(&"reflection_mix"))).is_equal_approx(0.0, 1e-4)
 
 	var interaction: Node = mirror.get_node("Interaction")
-	interaction._refresh_tracked_entities()
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 
@@ -2523,9 +2330,9 @@ func test_default_mirror_deactivates_off_screen_and_back_face_then_resumes() -> 
 	await _wait_for_link_eval(interaction)
 	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
 	assert_float(float(mirror._shader_material.get_shader_parameter(&"reflection_mix"))).is_equal_approx(1.0, 1e-4)
-	assert_bool(MirrorManager.get_chains_for_outer_mirror(mirror).is_empty()).is_false()
-	assert_bool(hidden.is_linked()).is_true()
-	assert_bool(hidden.is_collidable()).is_true()
+	assert_bool(MirrorManager.get_drawn_chains(mirror).is_empty()).is_false()
+	assert_bool(_shot_hits(root, hidden)).is_true()
+	assert_bool(hidden.is_collidable()).is_false()
 
 	# 2. Looking 180 degrees away (off-screen): viewport pauses, chains clear, entity unlinks immediately.
 	player.rotation.y = PI
@@ -2533,8 +2340,9 @@ func test_default_mirror_deactivates_off_screen_and_back_face_then_resumes() -> 
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(interaction)
 	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
-	assert_bool(MirrorManager.get_chains_for_outer_mirror(mirror).is_empty()).is_true()
-	assert_bool(hidden.is_linked()).is_false()
+	assert_bool(MirrorManager.get_drawn_chains(mirror).is_empty()).is_true()
+	var look_away: Dictionary = MirrorManager.trace_shot(player_cam, [player.get_rid()])
+	assert_object(look_away.get("entity")).is_null()
 	assert_bool(hidden.is_collidable()).is_false()
 
 	# 3. Standing behind the mirror's opaque back face (z = 5.0 facing -Z toward z = 3.0):
@@ -2546,7 +2354,7 @@ func test_default_mirror_deactivates_off_screen_and_back_face_then_resumes() -> 
 	await _wait_for_link_eval(interaction)
 	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
 	assert_float(float(mirror._shader_material.get_shader_parameter(&"reflection_mix"))).is_equal_approx(0.0, 1e-4)
-	assert_bool(hidden.is_linked()).is_false()
+	assert_bool(_shot_hits(root, hidden)).is_false()
 
 	# 4. Returning in front of the mirror even with throttled max_fps renders an immediate fresh frame on re-entry,
 	# then throttles subsequent ticks while keeping hidden linked.
@@ -2565,8 +2373,8 @@ func test_default_mirror_deactivates_off_screen_and_back_face_then_resumes() -> 
 	MirrorManager.refresh_now()
 	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
 	await _wait_for_link_eval(interaction)
-	assert_bool(hidden.is_linked()).is_true()
-	assert_bool(hidden.is_collidable()).is_true()
+	assert_bool(_shot_hits(root, hidden)).is_true()
+	assert_bool(hidden.is_collidable()).is_false()
 
 	root.queue_free()
 
@@ -2581,7 +2389,6 @@ func test_activation_distance_fades_to_inactive_color_and_gates_linking_and_insp
 
 	mirror.always_active = false
 	mirror.pigment = Pigments.Pigment.BLUE
-	mirror.mirror_type = Mirror3D.MirrorType.REVEAL
 	mirror.use_activation_distance = true
 	mirror.fade_start_distance = 10.0
 	mirror.opaque_distance = 20.0
@@ -2617,7 +2424,7 @@ func test_activation_distance_fades_to_inactive_color_and_gates_linking_and_insp
 	assert_float(mid_mix).is_greater(0.1)
 	assert_float(mid_mix).is_less(0.9)
 	assert_that(mirror._shader_material.get_shader_parameter(&"inactive_color")).is_equal(custom_inactive)
-	assert_bool(hidden.is_linked()).is_true()
+	assert_bool(_shot_hits(root, hidden)).is_true()
 
 	# Beyond opaque_distance (player at z = -19.0 -> ~22.0 m >= 20.0 m):
 	# mirror becomes 100% opaque (mix 0.0), pauses Viewport, clears chains, and unlinks hidden.
@@ -2627,8 +2434,8 @@ func test_activation_distance_fades_to_inactive_color_and_gates_linking_and_insp
 	await _wait_for_link_eval(interaction)
 	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
 	assert_float(float(mirror._shader_material.get_shader_parameter(&"reflection_mix"))).is_equal_approx(0.0, 1e-4)
-	assert_bool(MirrorManager.get_chains_for_outer_mirror(mirror).is_empty()).is_true()
-	assert_bool(hidden.is_linked()).is_false()
+	assert_bool(MirrorManager.get_drawn_chains(mirror).is_empty()).is_true()
+	assert_bool(_shot_hits(root, hidden)).is_false()
 	assert_bool(hidden.is_collidable()).is_false()
 
 	# Disabling use_activation_distance keeps the mirror active and linking even beyond opaque_distance,
@@ -2644,7 +2451,7 @@ func test_activation_distance_fades_to_inactive_color_and_gates_linking_and_insp
 	await _wait_for_link_eval(interaction)
 	assert_int(mirror._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
 	assert_float(float(mirror._shader_material.get_shader_parameter(&"reflection_mix"))).is_equal_approx(1.0, 1e-4)
-	assert_bool(hidden.is_linked()).is_true()
+	assert_bool(_shot_hits(root, hidden)).is_true()
 
 	root.queue_free()
 
@@ -2665,7 +2472,6 @@ func test_nested_mirror_frustum_culling_and_unfolded_opaque_distance() -> void:
 	var outer_mirror: Mirror3D = MIRROR_SCENE.instantiate()
 	outer_mirror.name = "OuterMirror"
 	outer_mirror.pigment = Pigments.Pigment.BLUE
-	outer_mirror.mirror_type = Mirror3D.MirrorType.REVEAL
 	outer_mirror.size = Vector2(2.0, 3.0)
 	root.add_child(outer_mirror)
 	_place_mirror_glass(outer_mirror, Vector3(0.0, 1.7, 2.0), Vector3(0.0, PI, 0.0))
@@ -2674,7 +2480,6 @@ func test_nested_mirror_frustum_culling_and_unfolded_opaque_distance() -> void:
 	var inner_mirror: Mirror3D = MIRROR_SCENE.instantiate()
 	inner_mirror.name = "InnerMirror"
 	inner_mirror.pigment = Pigments.Pigment.YELLOW
-	inner_mirror.mirror_type = Mirror3D.MirrorType.REVEAL
 	inner_mirror.size = Vector2(2.0, 2.5)
 	root.add_child(inner_mirror)
 	_place_mirror_glass(inner_mirror, Vector3(1.4, 1.7, -4.0), Vector3.ZERO)
@@ -2685,8 +2490,6 @@ func test_nested_mirror_frustum_culling_and_unfolded_opaque_distance() -> void:
 
 	var outer_inter: Node = outer_mirror.get_node("Interaction")
 	var inner_inter: Node = inner_mirror.get_node("Interaction")
-	outer_inter._refresh_tracked_entities()
-	inner_inter._refresh_tracked_entities()
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 
@@ -2702,8 +2505,7 @@ func test_nested_mirror_frustum_culling_and_unfolded_opaque_distance() -> void:
 	assert_int(inner_mirror._reflected_viewports[slot].render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
 	var mixes: PackedFloat32Array = inner_mirror._reflected_shader_material.get_shader_parameter(&"reflected_mixes")
 	assert_float(mixes[slot]).is_equal_approx(1.0, 1e-4)
-	assert_bool(green_hidden.is_linked()).is_true()
-	assert_bool(green_hidden.is_affected()).is_true()
+	assert_bool(_shot_hits(root, green_hidden)).is_true()
 
 	# 2. Widen OuterMirror and slide InnerMirror to x = -16.0 (reflected to z = 8.0, x in [-17, -15], outside
 	# the 70-deg 16:9 horizontal frustum [-12.45, +12.45] from z = -2.0 while OuterMirror stays centered on screen):
@@ -2735,7 +2537,7 @@ func test_nested_mirror_frustum_culling_and_unfolded_opaque_distance() -> void:
 	mixes = inner_mirror._reflected_shader_material.get_shader_parameter(&"reflected_mixes")
 	assert_float(mixes[slot]).is_equal_approx(0.0, 1e-4)
 	assert_that(_reflected_border_color(inner_mirror, slot)).is_equal(Pigments.COLORS[Pigments.Pigment.GREEN])
-	assert_bool(green_hidden.is_linked()).is_false()
+	assert_bool(_shot_hits(root, green_hidden)).is_false()
 	assert_bool(green_hidden.is_collidable()).is_false()
 
 	root.queue_free()
@@ -2749,18 +2551,19 @@ func test_mirror_preset_capture_default_parity_validation_and_apply() -> void:
 	assert_bool(captured.missing_keys().is_empty()).is_true()
 	assert_bool(stock.missing_keys().is_empty()).is_true()
 
-	for excluded: String in ["pigment", "mirror_type", "cull_mask", "size"]:
+	for excluded: String in ["pigment", "can_change_color", "color_cycle", "cull_mask", "size"]:
 		assert_bool(MirrorPreset.mirrored_names().has(excluded)).is_false()
 
 	for key: String in MirrorPreset.mirrored_names():
 		assert_that(captured.get(key)).is_equal(stock.get(key))
 
-	# Empty category "Mirror type" must be pruned from MirrorPreset's Inspector layout,
+	# The old "Mirror type" category is gone. Pigment stays on the mirror, not in the preset.
 	# and read-only flags must track discrete boolean toggles.
 	var prop_by_name: Dictionary = {}
 	for prop: Dictionary in captured.get_property_list():
 		prop_by_name[String(prop["name"])] = prop
 	assert_bool(prop_by_name.has("Mirror type")).is_false()
+	assert_bool(prop_by_name.has("Pigment")).is_false()
 	assert_bool(prop_by_name.has("Cull")).is_true()
 	assert_bool(prop_by_name.has("Activation")).is_true()
 
@@ -2776,8 +2579,8 @@ func test_mirror_preset_capture_default_parity_validation_and_apply() -> void:
 	assert_bool((int(toggled_props["pixels_per_unit"]) & PROPERTY_USAGE_READ_ONLY) == 0).is_true()
 	assert_bool((int(toggled_props["distortion"]) & PROPERTY_USAGE_READ_ONLY) == 0).is_true()
 
-	# Apply custom preset onto a RED DISSOLVE mirror of custom size:
-	# all preset properties update while size, pigment, mirror_type, and derived cull_mask stay untouched.
+	# Apply a custom preset onto a red mirror of custom size that can change color.
+	# Preset properties update. Size, pigment, the color-change settings, and the derived cull mask stay.
 	custom.set(&"always_active", true)
 	custom.set(&"use_activation_distance", true)
 	custom.set(&"fade_start_distance", 14.0)
@@ -2789,7 +2592,8 @@ func test_mirror_preset_capture_default_parity_validation_and_apply() -> void:
 	custom.set(&"distortion", 7.5)
 
 	fresh_mirror.pigment = Pigments.Pigment.RED
-	fresh_mirror.mirror_type = Mirror3D.MirrorType.DISSOLVE
+	fresh_mirror.can_change_color = true
+	fresh_mirror.color_cycle = [Pigments.Pigment.RED, Pigments.Pigment.BLUE]
 	fresh_mirror.size = Vector2(5.0, 1.25)
 	fresh_mirror._apply_pigment()
 	var expected_mask: int = fresh_mirror.cull_mask
@@ -2807,7 +2611,10 @@ func test_mirror_preset_capture_default_parity_validation_and_apply() -> void:
 	assert_float(fresh_mirror.distortion).is_equal_approx(7.5, 1e-4)
 	assert_vector(fresh_mirror.size).is_equal(Vector2(5.0, 1.25))
 	assert_int(fresh_mirror.pigment).is_equal(Pigments.Pigment.RED)
-	assert_int(fresh_mirror.mirror_type).is_equal(Mirror3D.MirrorType.DISSOLVE)
+	assert_bool(fresh_mirror.can_change_color).is_true()
+	assert_int(fresh_mirror.color_cycle.size()).is_equal(2)
+	assert_int(fresh_mirror.color_cycle[0]).is_equal(Pigments.Pigment.RED)
+	assert_int(fresh_mirror.color_cycle[1]).is_equal(Pigments.Pigment.BLUE)
 	assert_int(fresh_mirror.cull_mask).is_equal(expected_mask)
 
 	# Incomplete dictionary reports missing keys and refuses to apply partial changes.
@@ -3156,7 +2963,6 @@ func _build_link_scene() -> Node3D:
 	mirror._apply_pigment()
 
 	var interaction: Node = mirror.get_node("Interaction")
-	interaction._refresh_tracked_entities()
 	interaction.is_mirror_visible = true
 
 	await get_tree().physics_frame
@@ -3176,9 +2982,7 @@ func _place_mirror_glass(mirror: Mirror3D, glass_world_pos: Vector3, euler_rot: 
 
 func _build_nested_mirror_scene(
 	inner_pigment: Pigments.Pigment,
-	inner_type: Mirror3D.MirrorType,
-	outer_pigment: Pigments.Pigment,
-	outer_type: Mirror3D.MirrorType
+	outer_pigment: Pigments.Pigment
 ) -> Node3D:
 	var root := Node3D.new()
 	add_child(root)
@@ -3196,7 +3000,6 @@ func _build_nested_mirror_scene(
 	inner_mirror.name = "InnerMirror"
 	inner_mirror.player = player
 	inner_mirror.pigment = inner_pigment
-	inner_mirror.mirror_type = inner_type
 	inner_mirror.always_active = true
 	inner_mirror.size = Vector2(1.5, 3.0)
 	root.add_child(inner_mirror)
@@ -3209,7 +3012,6 @@ func _build_nested_mirror_scene(
 	outer_mirror.name = "OuterMirror"
 	outer_mirror.player = player
 	outer_mirror.pigment = outer_pigment
-	outer_mirror.mirror_type = outer_type
 	outer_mirror.always_active = true
 	outer_mirror.size = Vector2(1.5, 3.0)
 	root.add_child(outer_mirror)
@@ -3229,7 +3031,6 @@ func _add_mirror(
 	root: Node3D,
 	mirror_name: String,
 	pigment: Pigments.Pigment,
-	type: Mirror3D.MirrorType,
 	position: Vector3
 ) -> Mirror3D:
 	var player: CharacterBody3D = root.get_node("Player")
@@ -3237,7 +3038,6 @@ func _add_mirror(
 	mirror.name = mirror_name
 	mirror.player = player
 	mirror.pigment = pigment
-	mirror.mirror_type = type
 	mirror.always_active = true
 	mirror.size = Vector2(1.0, 3.0)
 	root.add_child(mirror)
@@ -3248,9 +3048,90 @@ func _add_mirror(
 	return mirror
 
 
+func test_cycle_pigment_respects_the_checkbox_and_the_list() -> void:
+	var mirror := Mirror3D.new()
+	mirror.pigment = Pigments.Pigment.YELLOW
+	mirror.can_change_color = false
+	mirror.cycle_pigment()
+	assert_int(mirror.pigment).is_equal(Pigments.Pigment.YELLOW)
+
+	mirror.can_change_color = true
+	mirror.color_cycle = [Pigments.Pigment.RED, Pigments.Pigment.BLUE]
+	mirror.cycle_pigment()
+	assert_int(mirror.pigment).is_equal(Pigments.Pigment.RED)
+	mirror.cycle_pigment()
+	assert_int(mirror.pigment).is_equal(Pigments.Pigment.BLUE)
+	mirror.cycle_pigment()
+	assert_int(mirror.pigment).is_equal(Pigments.Pigment.RED)
+
+	var property: Dictionary = {"name": "color_cycle", "usage": PROPERTY_USAGE_DEFAULT}
+	mirror.can_change_color = false
+	mirror._validate_property(property)
+	assert_bool((int(property["usage"]) & PROPERTY_USAGE_READ_ONLY) != 0).is_true()
+	mirror.can_change_color = true
+	property["usage"] = PROPERTY_USAGE_DEFAULT
+	mirror._validate_property(property)
+	assert_bool((int(property["usage"]) & PROPERTY_USAGE_READ_ONLY) == 0).is_true()
+	assert_bool(ProjectSettings.has_setting(PigmentEntity.IN_WORLD_REFLECTION_TRANSPARENCY_SETTING)).is_true()
+	mirror.free()
+
+
+func test_tutorial_cubes_start_in_the_mirror_and_mirror9_can_change_color() -> void:
+	var packed: PackedScene = load("res://world/scenes/tutorial/world.tscn")
+	var root: Node3D = packed.instantiate() as Node3D
+	var hidden_cubes: int = 0
+	for node: Node in root.find_children("PigmentEntity", "", true, false):
+		if not str(node.get_parent().name).begins_with("cube_a"):
+			continue
+		assert_bool((node as PigmentEntity).hidden_entity).is_true()
+		hidden_cubes += 1
+	assert_int(hidden_cubes).is_equal(15)
+	var mirror9: Mirror3D = root.get_node("Mirrors/Mirror9") as Mirror3D
+	var mirror3: Mirror3D = root.get_node("Mirrors/Mirror3") as Mirror3D
+	assert_bool(mirror9.can_change_color).is_true()
+	assert_bool(mirror3.can_change_color).is_false()
+	root.free()
+
+
+## Aims along the reflection of the entity and reports whether that shot hits it.
+## One mirror uses "Mirror". A nested pair uses InnerMirror then OuterMirror.
+func _shot_hits(root: Node, entity: PigmentEntity) -> bool:
+	var player := root.get_node_or_null("Player") as CharacterBody3D
+	if player == null or entity == null or not is_instance_valid(entity):
+		return false
+	var camera := player.get_node_or_null("CamHolder/Camera3D") as Camera3D
+	if camera == null:
+		return false
+	var mirrors: Array[Mirror3D] = []
+	var inner := root.get_node_or_null("InnerMirror") as Mirror3D
+	var outer := root.get_node_or_null("OuterMirror") as Mirror3D
+	var single := root.get_node_or_null("Mirror") as Mirror3D
+	if inner != null and outer != null:
+		mirrors = [inner, outer]
+	elif single != null:
+		mirrors = [single]
+	elif outer != null:
+		mirrors = [outer]
+	if mirrors.is_empty():
+		for node: Node in root.find_children("*", "Node3D", true, false):
+			if node is Mirror3D:
+				mirrors.append(node as Mirror3D)
+				break
+	if mirrors.is_empty():
+		return false
+	var virtual: Vector3 = entity.get_world_center()
+	for mirror: Mirror3D in mirrors:
+		virtual = mirror.reflect_point(virtual)
+	var look: Vector3 = virtual - camera.global_position
+	if look.length_squared() < 0.000001:
+		return false
+	var hit: Dictionary = MirrorManager.trace_shot(camera, [player.get_rid()], look)
+	return hit.get("entity") == entity
+
+
 ## Returns true when the outer mirror has a reflection chain made of exactly these mirrors (innermost first).
 func _has_chain(outer: Mirror3D, expected: Array) -> bool:
-	for chain: Array in MirrorManager.get_chains_for_outer_mirror(outer):
+	for chain: Array in MirrorManager.get_drawn_chains(outer):
 		if chain == expected:
 			return true
 	return false

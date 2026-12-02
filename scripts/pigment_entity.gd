@@ -4,16 +4,19 @@ extends Node3D
 ## Turns any 3D object into a colored puzzle object (a manifest-entity or a hidden-entity).
 ## Put this on the object, or add an empty one as a child of the object you want to color,
 ## including a mesh that already has its own script, such as a UniBuilder mesh. Every visible
-## shape on that object gets the pigment's render layer, so reveal and dissolve mirrors can
-## hide or show it. Colliders turn solid or not with those mirrors. You can leave the color
+## shape on that object gets the pigment's render layer. A hidden-entity is in the mirror:
+## invisible and non-solid in the real-world, drawn solid inside a compatible mirror.
+## A manifest-entity is in the world: visible and solid there, and drawn semi-transparent
+## inside a compatible mirror. Shooting its reflection swaps the two. You can leave the color
 ## as the shared pigment material, or assign your own. Adding this node in the editor paints
 ## that color immediately. A hidden object keeps its hidden layer and shows up semi-transparent
-## in the 3D editor so you can still place it and see walls, floors, and mirrors through it;
-## when the game runs, it stays invisible in the real-world and renders solid inside reveal-mirrors.
+## in the 3D editor so you can still place it and see walls, floors, and mirrors through it.
 ## No collider yet? Press "Generate collider" in the Inspector, or one is generated when the game starts.
 
 ## Emitted after generate_collider() replaces this entity's collider bodies.
 signal colliders_rebuilt
+## Emitted when this entity moves between the mirror (hidden) and the world (manifest).
+signal manifest_state_changed(is_hidden: bool)
 
 const GROUP_NAME: StringName = &"pigment_entities"
 ## Name of the body that generate_collider() creates.
@@ -25,6 +28,14 @@ const DEFAULT_EDITOR_HIDDEN_TRANSPARENCY: float = 0.55
 ## Minimum and maximum allowed editor transparency so hidden shapes never vanish completely in the viewport.
 const MIN_EDITOR_HIDDEN_TRANSPARENCY: float = 0.0
 const MAX_EDITOR_HIDDEN_TRANSPARENCY: float = 0.95
+## Project setting for how see-through an in-world entity looks inside a compatible mirror.
+const IN_WORLD_REFLECTION_TRANSPARENCY_SETTING: String = "lookey/mirrors/in_world_reflection_transparency"
+## Default mirror ghost transparency (0 = solid, 1 = invisible).
+const DEFAULT_IN_WORLD_REFLECTION_TRANSPARENCY: float = 0.6
+## Meta flag on the runtime mesh that mirrors draw for an entity that is in the world.
+const REFLECTION_GHOST_META: StringName = &"mirror_reflection_ghost"
+## How many frames to keep trying to build a ghost while a CSG mesh is still baking.
+const MAX_GHOST_RETRIES: int = 10
 ## Meshes with more unique vertices than this are sampled through their simplified convex hull
 ## when mirrors check whether the entity is linked, so detailed models stay cheap.
 const MAX_LINK_SAMPLE_POINTS: int = 64
@@ -43,17 +54,31 @@ const PIGMENT_MATERIALS: Dictionary[Pigments.Pigment, StandardMaterial3D] = {
 }
 
 @export_category("Pigment")
-## When enabled, this object is a hidden-entity: invisible in the real-world, seen only in the
-## reflected-world of a compatible reveal-mirror, and solid only while linked through one.
-## Shown semi-transparent in the 3D editor so you can see through it while building levels,
-## and drawn completely solid inside reveal-mirrors when the game runs.
+## When enabled, this object is a hidden-entity (in the mirror): invisible and non-solid in the
+## real-world, drawn solid inside a compatible mirror. When off, it is a manifest-entity (in the
+## world): visible and solid in the real-world, and semi-transparent inside a compatible mirror.
+## Shown semi-transparent in the 3D editor so you can see through a hidden object while building levels.
 @export var hidden_entity: bool = false:
 	set(value):
+		if hidden_entity == value:
+			return
 		hidden_entity = value
 		_config_dirty = true
-		if _is_editor_preview() and is_inside_tree():
+		if not is_inside_tree() or _leaving:
+			return
+		if _is_editor_preview():
 			_refresh_config()
-## The color of this object. Determines which mirrors can reveal or dissolve it (White works with every mirror color).
+			return
+		# Scene loading assigns the saved value before _ready. Wait for that refresh.
+		if not is_node_ready():
+			return
+		var entered_world: bool = not hidden_entity
+		_refresh_config()
+		# Coming back into the world re-checks overlaps. A plain refresh must not.
+		if entered_world:
+			_try_restore_collider()
+		manifest_state_changed.emit(hidden_entity)
+## The color of this object. Determines which mirrors can show it and shoot it (White works with every mirror color).
 @export var pigment: Pigments.Pigment = Pigments.Pigment.WHITE:
 	set(value):
 		pigment = value
@@ -61,7 +86,7 @@ const PIGMENT_MATERIALS: Dictionary[Pigments.Pigment, StandardMaterial3D] = {
 		if _is_editor_preview() and is_inside_tree():
 			_refresh_config()
 ## Material painted on this object's shapes. Leave empty to use the shared color of the pigment above.
-## Assigning one does not change which mirrors can reveal or dissolve the object.
+## Assigning one does not change which mirrors can show or shoot the object.
 @export var surface_material: Material:
 	set(value):
 		surface_material = value
@@ -93,10 +118,16 @@ var _refreshing: bool = false
 var _local_sample_points: Dictionary[GeometryInstance3D, PackedVector3Array] = {}
 var _watched_nodes: Array[Node] = []
 
-var _linked_mirrors: Dictionary[Mirror3D, bool] = {}
-var _affected_mirrors: Dictionary[Mirror3D, bool] = {}
-var _pending_dissolve_restore: bool = false
-var _was_affected: bool = false
+## True while a manifest collider is waiting for another entity to move out of the way.
+var _pending_collider_restore: bool = false
+## Runtime meshes drawn on the hidden layer so a manifest entity still shows inside mirrors.
+var _reflection_ghosts: Array[MeshInstance3D] = []
+## Frames left to retry a ghost whose source mesh is not baked yet.
+var _ghost_retries_left: int = 0
+## How many times the look, layers, and ghosts were rebuilt. Tests use this to catch refresh loops.
+var _refresh_count: int = 0
+## True while a ghost rebuild is already waiting for the next idle frame.
+var _ghost_sync_queued: bool = false
 ## Look each painted shape had before this entity first changed it.
 var _painted_look: Dictionary = {}
 ## True while this node is leaving the tree, so a refresh cannot paint over a restore.
@@ -132,6 +163,17 @@ static func get_editor_hidden_transparency() -> float:
 	return DEFAULT_EDITOR_HIDDEN_TRANSPARENCY
 
 
+## Returns how see-through an in-world entity looks inside a compatible mirror, clamped to 0..1.
+static func get_in_world_reflection_transparency() -> float:
+	var configured: Variant = ProjectSettings.get_setting(
+		IN_WORLD_REFLECTION_TRANSPARENCY_SETTING,
+		DEFAULT_IN_WORLD_REFLECTION_TRANSPARENCY
+	)
+	if configured is float or configured is int:
+		return clampf(float(configured), 0.0, 1.0)
+	return DEFAULT_IN_WORLD_REFLECTION_TRANSPARENCY
+
+
 func _ready() -> void:
 	_in_ready = true
 	add_to_group(GROUP_NAME)
@@ -155,6 +197,8 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_leaving = true
+	_ghost_sync_queued = false
+	_clear_reflection_ghosts()
 	_unwatch_grabbable()
 	_release_painted_parent()
 	_unwatch_parent_exit()
@@ -173,17 +217,26 @@ func _process(_delta: float) -> void:
 func _physics_process(_delta: float) -> void:
 	if _is_editor_preview():
 		return
-	if _pending_dissolve_restore:
-		_try_restore_dissolve_collider()
+	if _pending_collider_restore:
+		_try_restore_collider()
+	elif _ghost_retries_left > 0 and not hidden_entity:
+		_ghost_retries_left -= 1
+		if _ghost_retries_left == 0:
+			# Negative means the bake wait is over, so the next refresh does not start it again.
+			_ghost_retries_left = -1
+		_refresh_config()
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_ENTER_TREE:
 		# Dragging this node onto another object does not run _ready again.
+		# Do not refresh here: children have not entered yet, and freeing a ghost
+		# while the tree is still being entered crashes.
 		_leaving = false
 		_parent_leaving = false
 		_watch_parent_exit()
-		_refresh_config()
+		if is_node_ready():
+			_refresh_config.call_deferred()
 	elif what == NOTIFICATION_CHILD_ORDER_CHANGED and _is_editor_preview():
 		_config_dirty = true
 		update_configuration_warnings()
@@ -215,12 +268,54 @@ func is_hidden_entity() -> bool:
 	return hidden_entity
 
 
-func is_linked() -> bool:
-	return not _linked_mirrors.is_empty()
+## Moves this entity into the world: visible and solid in the real-world, semi-transparent in compatible mirrors.
+func make_manifest() -> void:
+	hidden_entity = false
 
 
-func is_affected() -> bool:
-	return not _affected_mirrors.is_empty()
+## Moves this entity into the mirror: invisible and non-solid in the real-world, solid in compatible mirrors.
+## A pending overlap restore is dropped, so it does not turn solid later.
+func make_hidden() -> void:
+	_pending_collider_restore = false
+	if hidden_entity:
+		_set_entity_collider_enabled(false)
+		return
+	hidden_entity = true
+
+
+## Swaps this entity between the mirror and the world.
+func toggle_manifest_state() -> void:
+	if hidden_entity:
+		make_manifest()
+	else:
+		make_hidden()
+
+
+## How many times this entity has rebuilt its look. Used to catch a refresh loop from reflection ghosts.
+func get_refresh_count() -> int:
+	return _refresh_count
+
+
+## How many reflection ghosts this entity is currently drawing. One per mesh while it is in the world.
+func reflection_ghost_count() -> int:
+	var count: int = 0
+	for ghost: MeshInstance3D in _reflection_ghosts:
+		if is_instance_valid(ghost):
+			count += 1
+	return count
+
+
+## The pigment entity that owns `collider`, or null. Walks up from the body to the colored object.
+static func find_for_collider(collider: Object) -> PigmentEntity:
+	var node: Node = collider as Node
+	while node != null:
+		if node is PigmentEntity:
+			return node as PigmentEntity
+		for child: Node in node.get_children():
+			if child is PigmentEntity and (child as PigmentEntity)._controlled_root() == node:
+				return child as PigmentEntity
+		node = node.get_parent()
+	return null
 
 
 ## Returns true when a solid collider on this object is currently blocking other entities.
@@ -333,42 +428,6 @@ func generate_collider() -> void:
 	colliders_rebuilt.emit()
 
 
-## Updates this entity's link and affect state for one mirror.
-func set_mirror_link_state(mirror: Mirror3D, linked: bool, affected: bool) -> void:
-	var previously_affected: bool = is_affected()
-
-	if linked:
-		_linked_mirrors[mirror] = true
-	else:
-		_linked_mirrors.erase(mirror)
-
-	if affected:
-		_affected_mirrors[mirror] = true
-	else:
-		_affected_mirrors.erase(mirror)
-
-	var currently_affected: bool = is_affected()
-	if currently_affected:
-		_pending_dissolve_restore = false
-
-	if not is_hidden_entity():
-		if previously_affected and not currently_affected:
-			_try_restore_dissolve_collider()
-		elif currently_affected:
-			_set_entity_collider_enabled(false)
-		elif not _pending_dissolve_restore:
-			_set_entity_collider_enabled(true)
-	else:
-		_set_entity_collider_enabled(currently_affected)
-
-	_was_affected = currently_affected
-
-
-## Clears link/affect state for a mirror that left the tree.
-func clear_mirror_link_state(mirror: Mirror3D) -> void:
-	set_mirror_link_state(mirror, false, false)
-
-
 ## The material drawn on this object's shapes: the assigned one, or the shared pigment color.
 func get_resolved_material() -> Material:
 	if surface_material != null:
@@ -380,6 +439,7 @@ func _refresh_config() -> void:
 	if _refreshing or _leaving or not is_inside_tree():
 		return
 	_refreshing = true
+	_refresh_count += 1
 	_resolve_nodes()
 	_sync_grabbable_connection()
 	if not _is_editor_preview() and _carry_setup_allowed():
@@ -389,6 +449,7 @@ func _refresh_config() -> void:
 			_resolve_nodes()
 	_remember_painted_nodes()
 	_apply_layers_and_material()
+	_queue_reflection_ghosts()
 	_update_real_world_collider()
 	_update_grab_area_enabled()
 	_watch_tree()
@@ -855,7 +916,7 @@ func _make_generated_body() -> PhysicsBody3D:
 	body.name = GENERATED_COLLIDER_NAME
 	body.editor_description = (
 		"Solid collider generated from this object's shapes. It blocks the player while the "
-		+ "object is solid, and switches off while the object is dissolved or hidden."
+		+ "object is in the world, and switches off while the object is in the mirror."
 	)
 	return body
 
@@ -964,6 +1025,65 @@ func _configure_carry_body(solid: bool) -> void:
 		body.collision_mask |= entity_bit
 
 
+## Ghosts are added on the next idle frame. Doing it inside _ready crashes while a scene
+## is still setting up its children, and freeing them inside that same window does too.
+func _queue_reflection_ghosts() -> void:
+	if _ghost_sync_queued or _leaving:
+		return
+	_ghost_sync_queued = true
+	_sync_reflection_ghosts.call_deferred()
+
+
+func _sync_reflection_ghosts() -> void:
+	_ghost_sync_queued = false
+	if _leaving or not is_inside_tree():
+		_clear_reflection_ghosts()
+		return
+	_clear_reflection_ghosts()
+	if hidden_entity or _is_editor_preview():
+		_ghost_retries_left = 0
+		return
+	var hidden_layer: int = Pigments.get_entity_layer(pigment, true)
+	var material: Material = get_resolved_material()
+	var ghost_alpha: float = get_in_world_reflection_transparency()
+	var waiting_for_mesh: bool = false
+	for geometry: GeometryInstance3D in geometries:
+		if not is_instance_valid(geometry):
+			continue
+		if not (geometry is MeshInstance3D or geometry is CSGShape3D):
+			continue
+		var source_mesh: Mesh = _get_geometry_mesh(geometry)
+		if source_mesh == null:
+			waiting_for_mesh = true
+			continue
+		var ghost := MeshInstance3D.new()
+		ghost.name = "ReflectionGhost"
+		ghost.set_meta(REFLECTION_GHOST_META, true)
+		ghost.mesh = source_mesh
+		ghost.material_override = material
+		ghost.transparency = ghost_alpha
+		ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ghost.layers = 0
+		LayerUtils.set_layer_bit(ghost, &"layers", hidden_layer, true)
+		geometry.add_child(ghost, false, Node.INTERNAL_MODE_BACK)
+		_reflection_ghosts.append(ghost)
+	if not waiting_for_mesh:
+		_ghost_retries_left = 0
+	elif _ghost_retries_left == 0:
+		_ghost_retries_left = MAX_GHOST_RETRIES
+
+
+func _clear_reflection_ghosts() -> void:
+	for ghost: MeshInstance3D in _reflection_ghosts:
+		if is_instance_valid(ghost):
+			ghost.queue_free()
+	_reflection_ghosts.clear()
+
+
+func _is_reflection_ghost(node: Node) -> bool:
+	return node != null and is_instance_valid(node) and node.has_meta(REFLECTION_GHOST_META)
+
+
 func _update_grab_area_enabled() -> void:
 	var grab := _entity_grabbable()
 	if grab == null or not is_instance_valid(grab):
@@ -975,10 +1095,11 @@ func _update_grab_area_enabled() -> void:
 
 func _update_real_world_collider() -> void:
 	if is_hidden_entity():
-		_set_entity_collider_enabled(is_affected())
-	elif is_affected():
+		_pending_collider_restore = false
 		_set_entity_collider_enabled(false)
-	elif not _pending_dissolve_restore:
+	elif _pending_collider_restore:
+		_try_restore_collider()
+	else:
 		_set_entity_collider_enabled(true)
 
 
@@ -997,18 +1118,18 @@ func _set_entity_collider_enabled(enabled: bool) -> void:
 	_update_grab_area_enabled()
 
 
-func _try_restore_dissolve_collider() -> void:
-	if is_affected():
-		_pending_dissolve_restore = false
+func _try_restore_collider() -> void:
+	if is_hidden_entity():
+		_pending_collider_restore = false
 		_set_entity_collider_enabled(false)
 		return
 
 	if _overlaps_non_player_entity():
-		_pending_dissolve_restore = true
+		_pending_collider_restore = true
 		_set_entity_collider_enabled(false)
 		return
 
-	_pending_dissolve_restore = false
+	_pending_collider_restore = false
 	_set_entity_collider_enabled(true)
 
 	if not _is_currently_grabbed():
@@ -1203,17 +1324,18 @@ func _unwatch_tree() -> void:
 
 
 func _on_child_entered_tree(node: Node) -> void:
-	if _refreshing:
+	if _refreshing or _is_reflection_ghost(node):
 		return
 	_config_dirty = true
 	if node is Grabbable:
 		_sync_grabbable_connection()
-		_refresh_config.call_deferred()
-		return
-	_refresh_config()
+	# Defer so a child entering during add_child cannot free ghosts mid-propagation.
+	_refresh_config.call_deferred()
 
 
 func _on_child_exiting_tree(node: Node) -> void:
+	if _is_reflection_ghost(node):
+		return
 	if node == self:
 		_leaving = true
 		return

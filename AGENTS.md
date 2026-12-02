@@ -13,7 +13,7 @@ Mechanic invariants live in `.cursor/rules/` and always apply. They encode the g
 - `entities-and-worlds.mdc` — Player/Object, manifest/hidden, real-world/reflected-world
 - `pigments.mdc` — hue and white pigments, compatibility
 - `mirror-linking.mdc` — linked entities, nested reflections, occlusion
-- `mirror-types-and-effects.mdc` — affected entities, reveal-mirror, dissolve-mirror
+- `mirror-shots.mdc` — mirror shots, in-the-mirror and in-the-world states, color-changing mirrors
 - `interactions-and-transitions.mdc` — collision and dissolve transition edge cases
 - `editor-organization-and-descriptions.mdc` — scene tree visibility, read-only overridden Inspector options, node tooltips, and beginner-friendly descriptions
 - `use-golem.mdc` — instance `res://entities/player/player.tscn`. That scene is Lookey's player: body collision layer 2, collision mask 2049 (layer 1 `objects` and layer 12 `entity_collider`), a Grab node, and a crosshair. The Grab node's mask is physics layer 20, `grab`. The player mask stays 2049. `addons/golem` is the dropped-in character. Enable the Golem plugin. `addons/golem/scenes/player.tscn` is only a reference. Leave floors on their current layers. A stock preset replaces Lookey's collision layers.

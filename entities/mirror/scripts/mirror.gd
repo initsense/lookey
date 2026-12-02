@@ -6,9 +6,7 @@ extends Node3D
 ## A flat mirror that reflects the room using internal cameras:
 ## one for what the player sees directly (Layer 10), and a few reflected views for what other
 ## mirrors see when this mirror is reflected inside them (Layer 11), one per viewpoint, as many levels deep as MirrorManager.render_depth allows.
-## It also sets up the border color and visibility layers for reveal and dissolve effects.
-
-enum MirrorType { REVEAL, DISSOLVE }
+## It also sets up the border color and the visibility layers for the pigment it shows.
 
 ## Render layer for the mirror surface seen directly by the player.
 const DIRECT_MIRROR_LAYER: int = 10
@@ -56,21 +54,35 @@ var player: CharacterBody3D
 ## The player's 3D camera, found with the player.
 var player_cam: Camera3D
 
-@export_category("Mirror type")
-## The color of this mirror's frame. Determines which colored objects it can reveal or dissolve.
+@export_category("Pigment")
+## The color of this mirror's frame. It shows and shoots objects of this color, plus white. A white mirror works with every color.
 @export var pigment: Pigments.Pigment = Pigments.Pigment.WHITE:
 	set(value):
 		pigment = value
 		_pigment_dirty = true
 
-## Choose REVEAL to make hidden objects appear in the glass, or DISSOLVE to make visible objects disappear in the glass.
-@export var mirror_type: MirrorType = MirrorType.REVEAL:
+## When on, the cycle-color key changes this mirror's color while you look straight at it.
+@export var can_change_color: bool = false:
 	set(value):
-		mirror_type = value
-		_pigment_dirty = true
+		if can_change_color == value:
+			return
+		can_change_color = value
+		if Engine.is_editor_hint():
+			notify_property_list_changed()
+
+## Colors this mirror steps through while Can Change Color is on. Read-only until that checkbox is on.
+@export var color_cycle: Array[Pigments.Pigment] = [
+	Pigments.Pigment.RED,
+	Pigments.Pigment.ORANGE,
+	Pigments.Pigment.YELLOW,
+	Pigments.Pigment.GREEN,
+	Pigments.Pigment.BLUE,
+	Pigments.Pigment.VIOLET,
+	Pigments.Pigment.WHITE,
+]
 
 @export_category("Cull")
-## Which 3D render layers this mirror's camera can see. Read-only in the Inspector because it is updated automatically from Pigment and Mirror Type.
+## Which 3D render layers this mirror's camera can see. Read-only in the Inspector because it is updated automatically from Pigment.
 @export_flags_3d_render var cull_mask: int = 0xFFFFF:
 	set(value):
 		cull_mask = value
@@ -232,9 +244,6 @@ var freeze_distance: float:
 	set(value):
 		distortion_texture = value
 		_config_dirty = true
-
-## The single render/collision layer this mirror's pigment targets.
-var layer_to_affect: int = 1
 
 var _pigment_dirty: bool = true
 var _config_dirty: bool = true
@@ -636,7 +645,7 @@ func get_distance_to_glass(point: Vector3) -> float:
 	return _distance_to_mirror_surface(point)
 
 
-## Returns true when this mirror is allowed to render and link at distance_to_glass.
+## Returns true when this mirror is allowed to render and be shot through at distance_to_glass.
 func is_within_activation_distance(distance_to_glass: float) -> bool:
 	if not use_activation_distance:
 		return true
@@ -875,8 +884,7 @@ func _resolve_player_and_camera() -> void:
 		player = _find_named_player()
 	if is_instance_valid(player) and not is_instance_valid(player_cam):
 		player_cam = player.get_node_or_null("CamHolder/Camera3D") as Camera3D
-	# A dissolved body keeps its pigment layer so mirror rays can still see it.
-	# The player only blocks on the world and the entity-collider layer, or that pigment layer stays solid.
+	# The player blocks on the room and on solid entities, not on a pigment layer.
 	if is_instance_valid(player):
 		var solid_mask: int = (
 			(1 << (Pigments.WORLD_GEOMETRY_LAYER - 1))
@@ -888,9 +896,18 @@ func _resolve_player_and_camera() -> void:
 
 ## Returns the player camera from the camera_player group, or from a Player body in the scene.
 func _find_player_camera() -> Camera3D:
-	var group_cam: Node = get_tree().get_first_node_in_group(&"camera_player")
-	if group_cam is Camera3D:
-		return group_cam as Camera3D
+	var fallback: Camera3D = null
+	for node: Node in get_tree().get_nodes_in_group(&"camera_player"):
+		if not node is Camera3D or not node.is_inside_tree() or node.is_queued_for_deletion():
+			continue
+		var cam: Camera3D = node as Camera3D
+		# A test may still be freeing the previous player. Prefer the camera that is actually current.
+		if cam.is_current():
+			return cam
+		if fallback == null:
+			fallback = cam
+	if fallback != null:
+		return fallback
 	var named: CharacterBody3D = _find_named_player()
 	if named != null:
 		return named.get_node_or_null("CamHolder/Camera3D") as Camera3D
@@ -1051,6 +1068,8 @@ func _validate_property(property: Dictionary) -> void:
 	match prop_name:
 		"cull_mask":
 			read_only = true
+		"color_cycle":
+			read_only = not can_change_color
 		"fade_start_distance", "opaque_distance", "inactive_color":
 			read_only = not use_activation_distance
 		"pixels_per_unit":
@@ -1068,18 +1087,37 @@ func _notify_inspector_changed() -> void:
 		notify_property_list_changed()
 
 
-## Updates the mirror's target layer, camera cull mask, and frame color to match its pigment and type.
+## Steps to the next color in color_cycle. Does nothing while Can Change Color is off.
+## A color that is not in the list jumps to the first entry. Objects already placed stay as they are.
+func cycle_pigment() -> void:
+	if not can_change_color:
+		return
+	var cycle: Array[Pigments.Pigment] = color_cycle
+	if cycle.is_empty():
+		return
+	var index: int = cycle.find(pigment)
+	if index < 0:
+		pigment = cycle[0]
+	else:
+		pigment = cycle[(index + 1) % cycle.size()]
+
+
+## True when world_point lies on this mirror's glass rectangle.
+func glass_contains_point(world_point: Vector3) -> bool:
+	if _mirror_quad == null:
+		return false
+	var local_point: Vector3 = _mirror_quad.global_transform.affine_inverse() * world_point
+	return (
+		absf(local_point.x) <= size.x * 0.5
+		and absf(local_point.y) <= size.y * 0.5
+	)
+
+
+## Updates the mirror's camera cull mask and frame color to match its pigment.
 func _apply_pigment() -> void:
 	_pigment_dirty = false
 	_reflected_pigments.fill(pigment)
-	layer_to_affect = Pigments.get_entity_layer(
-		pigment,
-		mirror_type == MirrorType.REVEAL
-	)
-	var new_cull_mask: int = Pigments.compute_mirror_cull_mask(
-		pigment,
-		mirror_type == MirrorType.REVEAL
-	)
+	var new_cull_mask: int = Pigments.compute_mirror_cull_mask(pigment)
 	var mask_changed: bool = cull_mask != new_cull_mask
 	cull_mask = new_cull_mask
 	_config_dirty = true

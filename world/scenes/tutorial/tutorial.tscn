@@ -250,14 +250,12 @@ jump_velocity = 7.0
 
 [node name="Mirror" parent="house" unique_id=1528812690 instance=ExtResource("4_ygolh")]
 transform = Transform3D(-0.9998808, 0, 0.015441193, 0, 1, 0, -0.015441193, 0, -0.9998808, 0, 2, -8.638905)
-mirror_type = 1
 cull_mask = 3
 size = Vector2(5, 4)
 
 [node name="Mirror2" parent="house" unique_id=1179397163 instance=ExtResource("4_ygolh")]
 transform = Transform3D(-4.371139e-08, -4.371139e-08, -1, 4.371139e-08, 1, -4.371139e-08, 1, -4.371139e-08, -4.3711385e-08, 6.3501, -2, 15.778)
 pigment = 4
-mirror_type = 1
 cull_mask = 223
 size = Vector2(5, 4)
 
@@ -270,7 +268,6 @@ metadata/_custom_type_script = "uid://briolgcbif223"
 [node name="Mirror3" parent="house" unique_id=763074019 instance=ExtResource("4_ygolh")]
 transform = Transform3D(-4.3711385e-08, -1, 8.742278e-08, -4.3711395e-08, -8.742278e-08, -1, 1, -4.371139e-08, -4.3711385e-08, -15.455971, 3.9345567, 15.778)
 pigment = 4
-mirror_type = 1
 cull_mask = 223
 size = Vector2(5, 4)
 

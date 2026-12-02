@@ -109,10 +109,9 @@ func test_dissolve_without_override_drops_a_held_object() -> void:
 	var entity: PigmentEntity = rig["entity"]
 	var grab: PlayerGrab = rig["grab"]
 	var body: RigidBody3D = rig["body"]
-	var mirror := Mirror3D.new()
 	await _press_action("interact")
 	assert_bool(grab.is_holding()).is_true()
-	entity.set_mirror_link_state(mirror, true, true)
+	entity.make_hidden()
 	await get_tree().physics_frame
 	assert_bool(grab.is_holding()).is_false()
 	assert_float(body.gravity_scale).is_equal(1.0)
@@ -130,7 +129,6 @@ func test_dissolve_without_override_drops_a_held_object() -> void:
 			break
 	assert_bool(fell).is_true()
 	await _release_action("interact")
-	mirror.free()
 
 
 func test_unrevealed_hidden_without_override_cannot_be_grabbed() -> void:
@@ -147,7 +145,6 @@ func test_override_carries_a_non_solid_object_and_keeps_it_non_solid() -> void:
 	var entity: PigmentEntity = rig["entity"]
 	var grab: PlayerGrab = rig["grab"]
 	var body: RigidBody3D = rig["body"]
-	var mirror := Mirror3D.new()
 	assert_bool(entity.is_collidable()).is_false()
 	assert_object(grab.target_under_crosshair()).is_not_null()
 	assert_bool(_walker_hits(body.global_position)).is_false()
@@ -157,12 +154,12 @@ func test_override_carries_a_non_solid_object_and_keeps_it_non_solid() -> void:
 	assert_bool(entity.is_collidable()).is_false()
 	assert_bool(_walker_hits(body.global_position)).is_false()
 
-	entity.set_mirror_link_state(mirror, true, true)
+	entity.make_manifest()
 	await get_tree().physics_frame
 	assert_bool(grab.is_holding()).is_true()
 	assert_bool(entity.is_collidable()).is_true()
 
-	entity.set_mirror_link_state(mirror, false, false)
+	entity.make_hidden()
 	await get_tree().physics_frame
 	assert_bool(grab.is_holding()).is_true()
 	assert_bool(entity.is_collidable()).is_false()
@@ -185,21 +182,18 @@ func test_override_carries_a_non_solid_object_and_keeps_it_non_solid() -> void:
 	assert_bool(entity.is_collidable()).is_false()
 	assert_bool(_walker_hits(body.global_position)).is_false()
 	await _release_action("interact")
-	mirror.free()
 
 
 func test_turning_the_solid_collider_back_on_does_not_unfreeze_a_resting_body() -> void:
 	var rig := await _make_rig(true, false, false)
 	var entity: PigmentEntity = rig["entity"]
 	var body: RigidBody3D = rig["body"]
-	var mirror := Mirror3D.new()
 	assert_bool(body.freeze).is_true()
-	entity.set_mirror_link_state(mirror, true, true)
-	entity.set_mirror_link_state(mirror, false, false)
+	entity.make_hidden()
+	entity.make_manifest()
 	await get_tree().physics_frame
 	assert_bool(body.freeze).is_true()
 	assert_bool(entity.is_collidable()).is_true()
-	mirror.free()
 
 
 class MockSelfCollidingMesh extends MeshInstance3D:
@@ -303,7 +297,6 @@ func test_mirror_with_grabbable_moves_rotates_drops_and_keeps_linking() -> void:
 
 	var mirror: Mirror3D = MIRROR_SCENE.instantiate()
 	mirror.pigment = Pigments.Pigment.YELLOW
-	mirror.mirror_type = Mirror3D.MirrorType.REVEAL
 	mirror.size = Vector2(2.0, 2.0)
 	var grabbable := Grabbable.new()
 	grabbable.name = "Grabbable"
@@ -333,9 +326,13 @@ func test_mirror_with_grabbable_moves_rotates_drops_and_keeps_linking() -> void:
 	assert_bool(_has_layer(mirror_body.collision_layer, Pigments.WORLD_GEOMETRY_LAYER)).is_false()
 	assert_bool(_has_layer(mirror_body.collision_layer, Pigments.ENTITY_COLLIDER_LAYER)).is_true()
 
-	# Mirror's own Collider on layer 12 must not occlude reflections through its glass.
-	assert_bool(hidden_block.is_linked()).is_true()
-	assert_bool(hidden_block.is_affected()).is_true()
+	# Mirror's own Collider on layer 12 must not stop a shot through its glass.
+	var saved_view: Transform3D = camera.global_transform
+	var virtual: Vector3 = mirror.reflect_point(hidden_block.get_world_center())
+	camera.look_at(virtual, Vector3.UP)
+	var shot: Dictionary = MirrorManager.trace_shot(camera, [player.get_rid()])
+	camera.global_transform = saved_view
+	assert_object(shot.get("entity")).is_same(hidden_block)
 
 	# Move hidden block out of the way and grab the mirror.
 	hidden_block.global_position = Vector3(20, 0, 20)
@@ -622,9 +619,7 @@ func test_leaving_dissolve_while_holding_override_entity_does_not_push_player() 
 	var grab: PlayerGrab = rig["grab"]
 	var body: RigidBody3D = rig["body"]
 	var entity: PigmentEntity = rig["entity"]
-	var mirror := Mirror3D.new()
-
-	entity.set_mirror_link_state(mirror, true, true)
+	entity.make_hidden()
 	await get_tree().physics_frame
 	assert_bool(entity.is_collidable()).is_false()
 
@@ -637,7 +632,7 @@ func test_leaving_dissolve_while_holding_override_entity_does_not_push_player() 
 	await get_tree().physics_frame
 
 	var player_before := player.global_position
-	entity.set_mirror_link_state(mirror, false, false)
+	entity.make_manifest()
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 
@@ -656,7 +651,6 @@ func test_leaving_dissolve_while_holding_override_entity_does_not_push_player() 
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	assert_bool(grab.is_ignoring_body(body)).is_false()
-	mirror.free()
 
 
 func _make_rig(grabbable: bool, overrides: bool, hidden: bool) -> Dictionary:

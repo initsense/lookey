@@ -1,0 +1,35 @@
+---
+description: Mirror shots swap a pigment entity between the mirror and the world
+alwaysApply: true
+---
+
+# Mirror Shots
+
+Canonical source: `docs/design.md`. Mirrors do not reveal or dissolve on their own. The player shoots a reflection to move an entity between the mirror and the world.
+
+## States
+
+- **In the mirror** is a **hidden-entity**: invisible and non-solid in the real-world, drawn solid in a compatible mirror.
+- **In the world** is a **manifest-entity**: visible and solid in the real-world, drawn semi-transparent in a compatible mirror.
+- The state stays when the player looks away.
+
+## Shot
+
+- The right mouse button (`shoot_mirror`) shoots the reflection under the crosshair.
+- The shot follows the reflection path through front-facing mirrors. It hits an entity only after at least one bounce.
+- The entity must be pigment-compatible with the RYB mix of the mirrors already bounced (`Pigments.mix_mirror_chain_pigment`).
+- Shooting the entity directly in the real-world does nothing. Shooting its reflection again swaps it back.
+- A shot follows at least three mirrors (`MIN_SHOT_DEPTH`) whatever the render depth is.
+
+## Color-changing mirror
+
+- **Can Change Color** defaults to off. While it is on, `C` (`cycle_mirror_color`) cycles that mirror's pigment when the player looks straight at its glass.
+- A mirror seen only inside another mirror cannot be recolored.
+- Cycling does not move entities. It only changes which of them this mirror can show and shoot.
+
+## Hard rules
+
+- A mirror shows only compatible entities. An incompatible entity is missing from that mirror, so a yellow door is an open doorway in a red mirror.
+- Never make a hidden-entity visible in the real-world, or a manifest-entity invisible in the real-world.
+- Going into the mirror turns the solid collider off. Coming back into the world turns it on, pushes an overlapping player, and waits while overlapping another entity.
+- Grabbing never makes an entity solid.

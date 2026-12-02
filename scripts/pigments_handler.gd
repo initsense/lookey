@@ -37,7 +37,7 @@ const DEFAULT_OCCLUSION_EPSILON: float = 0.01
 const MAX_OCCLUSION_PASSTHROUGH_HITS: int = 16
 
 ## Layers 1–20 with the hidden-entity layers removed. Real-world cameras use this
-## so a hidden block is invisible in the room and shows up only inside a reveal mirror.
+## so a hidden-entity is invisible in the room and shows up only inside a compatible mirror.
 const REAL_WORLD_CAMERA_CULL_MASK: int = 0xFFFFF & ~HIDDEN_PIGMENT_MASK
 
 ## Real-world occlusion: world geometry + manifest pigment layers.
@@ -140,56 +140,50 @@ static func get_entity_layer(pigment: Pigment, is_hidden: bool) -> int:
 	return layer
 
 
-## Returns true when a linked entity is eligible for the mirror's effect.
-static func is_entity_eligible(
-	mirror_pigment: Pigment,
-	is_reveal_mirror: bool,
-	entity_pigment: Pigment,
-	is_entity_hidden: bool
-) -> bool:
-	if is_reveal_mirror != is_entity_hidden:
-		return false
-	return is_compatible(mirror_pigment, entity_pigment)
-
-
-## Builds the SubViewport camera cull mask for a reveal-mirror or dissolve-mirror.
-static func compute_mirror_cull_mask(mirror_pigment: Pigment, is_reveal_mirror: bool) -> int:
+## Builds the SubViewport camera cull mask for a mirror of `mirror_pigment`.
+## World geometry, the player, and the hidden layer of every compatible pigment are included.
+## Manifest layers are left out, so an entity in the world is drawn by its reflection ghost instead.
+static func compute_mirror_cull_mask(mirror_pigment: Pigment) -> int:
 	var mask: int = (
 		(1 << (WORLD_GEOMETRY_LAYER - 1))
 		| (1 << (PLAYER_LAYER - 1))
-		| MANIFEST_PIGMENT_MASK
 	)
-
-	if is_reveal_mirror:
-		for pigment: Pigment in Pigment.values():
-			if is_compatible(mirror_pigment, pigment):
-				mask |= 1 << (get_entity_layer(pigment, true) - 1)
-	else:
-		for pigment: Pigment in Pigment.values():
-			if is_compatible(mirror_pigment, pigment):
-				mask &= ~(1 << (get_entity_layer(pigment, false) - 1))
-
+	for pigment: Pigment in Pigment.values():
+		if is_compatible(mirror_pigment, pigment):
+			mask |= 1 << (get_entity_layer(pigment, true) - 1)
 	return mask
 
 
-## Returns true when the segment from `from` to `to` is blocked by an obstacle visible under
-## `target_mask`, or by a non-pigment solid collider on layer 1 or layer 12.
-## Endpoints are inset by `epsilon`, and `hit_from_inside` stays false so a camera passing
-## through a dissolved manifest barrier matches backface-culled real-world rendering.
-static func is_segment_occluded(
+## Physics mask for a mirror shot seen through mirrors of `mirror_pigment`.
+## World geometry plus both layers of every compatible pigment. Layer 12 is added by cast_segment.
+static func compute_shot_mask(mirror_pigment: Pigment) -> int:
+	var mask: int = 1 << (WORLD_GEOMETRY_LAYER - 1)
+	for pigment: Pigment in Pigment.values():
+		if is_compatible(mirror_pigment, pigment):
+			mask |= 1 << (get_entity_layer(pigment, false) - 1)
+			mask |= 1 << (get_entity_layer(pigment, true) - 1)
+	return mask
+
+
+## Returns the first blocking hit along the segment from `from` to `to`, or an empty dictionary
+## when nothing blocks it. Pigment bodies whose layer is outside `target_mask` are skipped.
+## A non-pigment body on layer 1 or layer 12 blocks. Endpoints are inset by `epsilon`, and
+## `hit_from_inside` stays false so a ray started inside a shape matches backface culling.
+## When the passthrough cap is hit, the result is `{ "blocked": true }` with no collider.
+static func cast_segment(
 	space_state: PhysicsDirectSpaceState3D,
 	from: Vector3,
 	to: Vector3,
 	target_mask: int,
 	exclude: Array,
 	epsilon: float = DEFAULT_OCCLUSION_EPSILON
-) -> bool:
+) -> Dictionary:
 	if space_state == null:
-		return false
+		return {}
 	var offset: Vector3 = to - from
 	var length: float = offset.length()
 	if length <= epsilon * 2.0:
-		return false
+		return {}
 
 	var dir: Vector3 = offset / length
 	var query := PhysicsRayQueryParameters3D.create(from + dir * epsilon, to - dir * epsilon)
@@ -203,23 +197,36 @@ static func is_segment_occluded(
 	for _attempt: int in range(MAX_OCCLUSION_PASSTHROUGH_HITS):
 		var hit: Dictionary = space_state.intersect_ray(query)
 		if hit.is_empty():
-			return false
+			return {}
 		var collider := hit.get("collider") as CollisionObject3D
 		if collider == null or not is_instance_valid(collider):
-			return true
+			return {"blocked": true}
 		var col_layer: int = collider.collision_layer
 		if (col_layer & ALL_PIGMENT_LAYERS_MASK) != 0:
 			if (col_layer & target_mask) != 0:
-				return true
+				return hit
 			if not copied_exclude:
 				working_exclude = exclude.duplicate()
 				copied_exclude = true
 			working_exclude.append(hit["rid"])
 			query.exclude = working_exclude
 			continue
-		return true
+		return hit
 
-	return false
+	return {"blocked": true}
+
+
+## Returns true when the segment from `from` to `to` is blocked by an obstacle visible under
+## `target_mask`, or by a non-pigment solid collider on layer 1 or layer 12.
+static func is_segment_occluded(
+	space_state: PhysicsDirectSpaceState3D,
+	from: Vector3,
+	to: Vector3,
+	target_mask: int,
+	exclude: Array,
+	epsilon: float = DEFAULT_OCCLUSION_EPSILON
+) -> bool:
+	return not cast_segment(space_state, from, to, target_mask, exclude, epsilon).is_empty()
 
 
 ## Appends all live CollisionObject3D RIDs belonging to `mirror` (including any ancestor

@@ -3,6 +3,7 @@ extends Node
 ## Gates off-screen, back-facing, occluded, and beyond-opaque-distance mirrors first,
 ## builds reflection chains only from visible outer mirrors, and schedules nested
 ## reflection cameras with additive RYB pigment mixing.
+## Also traces the crosshair shot that moves a pigment entity between the mirror and the world.
 
 ## Project setting (Project Settings > Lookey > Mirrors) that picks how many mirrors deep nested
 ## mirrors are drawn. 1 draws no nested mirrors, 2 draws a mirror inside a mirror, 3 draws one more level, and so on.
@@ -12,9 +13,11 @@ const DEFAULT_RENDER_DEPTH: int = 3
 ## Deepest render depth that can be picked. Each mirror has Mirror3D.MAX_REFLECTED_VIEWS reflected views to share,
 ## and every extra level adds more views to render, so deeper settings cost a lot of GPU time.
 const MAX_RENDER_DEPTH: int = 5
-## Chains of mirrors this deep are always built for linking, even when fewer levels are drawn,
-## so a graphics setting never changes which entities are linked.
-const MIN_LINK_DEPTH: int = 3
+## A shot follows at least this many mirrors, even when fewer levels are drawn,
+## so a graphics setting never changes which reflections can be shot.
+const MIN_SHOT_DEPTH: int = 3
+## How far to step off a glass plane after a bounce, so the next ray does not start inside it.
+const SHOT_SURFACE_EPSILON: float = 0.02
 const PLANE_EPSILON: float = 0.001
 ## Extra visibility margin (in meters) applied to shadow casters so off-axis mirror cameras
 ## never cull shadow casters whose shadows fall onto the mirror glass.
@@ -55,8 +58,6 @@ var render_depth: int = DEFAULT_RENDER_DEPTH:
 var _mirrors: Array[Mirror3D] = []
 var _chains_by_outer: Dictionary[Mirror3D, Array] = {}
 var _last_process_frame: int = -1
-var _chains_built_process_frame: int = -1
-var _chains_built_physics_frame: int = -1
 var _tree_connected: bool = false
 
 
@@ -109,7 +110,7 @@ func register_mirror(mirror: Mirror3D) -> void:
 	_invalidate_frame_cache()
 
 
-## Removes a mirror when it leaves the scene and clears any cached chains referencing it.
+## Removes a mirror when it leaves the scene and clears any cached reflection chains referencing it.
 func unregister_mirror(mirror: Mirror3D) -> void:
 	_mirrors.erase(mirror)
 	_chains_by_outer.erase(mirror)
@@ -143,41 +144,193 @@ func refresh_now() -> void:
 	_update_all_mirrors(0.0)
 
 
-## Returns all valid reflection chains ending at outer_mirror (from 1-bounce up to the chain depth).
-## Returns [] when outer_mirror is deactivated by distance, back-face, frustum, or obstacle gates.
-func get_chains_for_outer_mirror(outer_mirror: Mirror3D) -> Array:
-	if outer_mirror == null or not is_instance_valid(outer_mirror):
+## Reflection chains drawn for outer_mirror. Each chain is [innermost, ..., outer].
+## Empty when that mirror is not currently drawing a reflection.
+func get_drawn_chains(outer_mirror: Mirror3D) -> Array:
+	if outer_mirror == null:
 		return []
-
-	var proc_frame: int = Engine.get_process_frames()
-	var phys_frame: int = Engine.get_physics_frames()
-	# Rebuild chains from physics only when neither _process nor physics has built chains yet this frame,
-	# and never mutate viewport update timers from physics.
-	if _chains_built_process_frame != proc_frame and _chains_built_physics_frame != phys_frame:
-		_rebuild_chains_for_physics()
-		_chains_built_physics_frame = phys_frame
-
 	return _chains_by_outer.get(outer_mirror, [])
+
+
+## The mirror glass the crosshair hits directly, after the real-world occlusion check.
+## A mirror seen only inside another mirror is not returned. Null when the shot is blocked or misses.
+func find_mirror_under_crosshair(camera: Camera3D, exclude: Array = []) -> Mirror3D:
+	if not is_instance_valid(camera):
+		return null
+	var space_state: PhysicsDirectSpaceState3D = _shot_space(camera)
+	if space_state == null:
+		return null
+	var origin: Vector3 = camera.global_position
+	var direction: Vector3 = -camera.global_basis.z
+	var glass: Dictionary = _nearest_glass(origin, direction, camera.global_position, [])
+	if glass.is_empty():
+		return null
+	var mirror: Mirror3D = glass["mirror"]
+	var segment_exclude: Array = _shot_exclude(exclude, [], mirror)
+	var hit: Dictionary = Pigments.cast_segment(
+		space_state,
+		origin,
+		glass["point"],
+		Pigments.REAL_WORLD_OCCLUSION_MASK,
+		segment_exclude
+	)
+	if not hit.is_empty():
+		return null
+	return mirror
+
+
+## Traces the crosshair through mirrors. Returns {entity, chain, mirror} when a compatible
+## pigment entity is hit through at least one mirror, or an empty dictionary otherwise.
+## `chain` is [innermost, ..., outer]. `exclude` should hold the player and anything being carried.
+## `aim_direction` overrides the camera forward. Leave it zero to shoot along the crosshair.
+func trace_shot(camera: Camera3D, exclude: Array = [], aim_direction: Vector3 = Vector3.ZERO) -> Dictionary:
+	if not is_instance_valid(camera):
+		return {}
+	var space_state: PhysicsDirectSpaceState3D = _shot_space(camera)
+	if space_state == null:
+		return {}
+
+	var origin: Vector3 = camera.global_position
+	var direction: Vector3 = -camera.global_basis.z if aim_direction.is_zero_approx() else aim_direction.normalized()
+	var view_point: Vector3 = origin
+	var bounced: Array[Mirror3D] = []
+	var max_bounces: int = maxi(render_depth, MIN_SHOT_DEPTH)
+
+	for _bounce: int in range(max_bounces):
+		var glass: Dictionary = _nearest_glass(origin, direction, view_point, bounced)
+		if glass.is_empty():
+			if bounced.is_empty():
+				return {}
+			return _resolve_shot_hit(
+				_cast_shot_segment(space_state, origin, direction, bounced, null, Vector3.ZERO, exclude),
+				bounced
+			)
+		var mirror: Mirror3D = glass["mirror"]
+		var hit: Dictionary = _cast_shot_segment(
+			space_state, origin, direction, bounced, mirror, glass["point"], exclude
+		)
+		if not hit.is_empty():
+			if bounced.is_empty():
+				return {}
+			return _resolve_shot_hit(hit, bounced)
+		var normal: Vector3 = mirror.get_mirror_normal()
+		# Householder reflection. Vector3.reflect() points the other way.
+		direction = direction - 2.0 * direction.dot(normal) * normal
+		if direction.length_squared() < 0.000001:
+			return {}
+		direction = direction.normalized()
+		origin = glass["point"] + direction * SHOT_SURFACE_EPSILON
+		view_point = mirror.reflect_point(view_point)
+		bounced.append(mirror)
+
+	return _resolve_shot_hit(
+		_cast_shot_segment(space_state, origin, direction, bounced, null, Vector3.ZERO, exclude),
+		bounced
+	)
+
+
+func _shot_space(camera: Camera3D) -> PhysicsDirectSpaceState3D:
+	var world: World3D = camera.get_world_3d()
+	if world == null:
+		return null
+	return world.direct_space_state
+
+
+func _cast_shot_segment(
+	space_state: PhysicsDirectSpaceState3D,
+	origin: Vector3,
+	direction: Vector3,
+	bounced: Array[Mirror3D],
+	next_mirror: Mirror3D,
+	glass_point: Vector3,
+	exclude: Array
+) -> Dictionary:
+	var target: Vector3 = (
+		glass_point if next_mirror != null else origin + direction * _shot_reach(bounced)
+	)
+	var mask: int = (
+		Pigments.REAL_WORLD_OCCLUSION_MASK
+		if bounced.is_empty()
+		else Pigments.compute_shot_mask(Pigments.mix_mirror_chain_pigment(bounced))
+	)
+	return Pigments.cast_segment(
+		space_state,
+		origin,
+		target,
+		mask,
+		_shot_exclude(exclude, bounced, next_mirror)
+	)
+
+
+func _resolve_shot_hit(hit: Dictionary, bounced: Array[Mirror3D]) -> Dictionary:
+	if hit.is_empty() or bounced.is_empty() or not hit.has("collider"):
+		return {}
+	var entity: PigmentEntity = PigmentEntity.find_for_collider(hit.get("collider"))
+	if entity == null:
+		return {}
+	var chain: Array = []
+	for index: int in range(bounced.size() - 1, -1, -1):
+		chain.append(bounced[index])
+	var mixed: Pigments.Pigment = Pigments.mix_mirror_chain_pigment(chain)
+	if not Pigments.is_compatible(mixed, entity.pigment):
+		return {}
+	return {"entity": entity, "chain": chain, "mirror": chain[0]}
+
+
+func _shot_reach(bounced: Array[Mirror3D]) -> float:
+	if bounced.is_empty():
+		return 50.0
+	return maxf(bounced[bounced.size() - 1].cull_far, 0.5)
+
+
+func _shot_exclude(exclude: Array, bounced: Array[Mirror3D], next_mirror: Mirror3D) -> Array:
+	var rids: Array = exclude.duplicate()
+	for mirror: Mirror3D in bounced:
+		Pigments.append_mirror_collision_rids(mirror, rids)
+	if next_mirror != null:
+		Pigments.append_mirror_collision_rids(next_mirror, rids)
+	return rids
+
+
+func _nearest_glass(
+	origin: Vector3,
+	direction: Vector3,
+	view_point: Vector3,
+	skipped: Array[Mirror3D]
+) -> Dictionary:
+	var best_t: float = INF
+	var best_point: Vector3 = Vector3.ZERO
+	var best_mirror: Mirror3D = null
+	for mirror: Mirror3D in _mirrors:
+		if mirror == null or not is_instance_valid(mirror) or skipped.has(mirror):
+			continue
+		if not mirror.is_visible_in_tree() or mirror._mirror_quad == null:
+			continue
+		var normal: Vector3 = mirror.get_mirror_normal()
+		var plane_origin: Vector3 = mirror.get_mirror_origin()
+		if (origin - plane_origin).dot(normal) <= PLANE_EPSILON:
+			continue
+		var denom: float = direction.dot(normal)
+		if denom >= -0.000001:
+			continue
+		var t: float = (plane_origin - origin).dot(normal) / denom
+		if t <= SHOT_SURFACE_EPSILON or t >= best_t:
+			continue
+		var point: Vector3 = origin + direction * t
+		if not mirror.glass_contains_point(point):
+			continue
+		if not mirror.is_within_activation_distance(mirror.get_distance_to_glass(view_point)):
+			continue
+		best_t = t
+		best_point = point
+		best_mirror = mirror
+	if best_mirror == null:
+		return {}
+	return {"mirror": best_mirror, "point": best_point, "t": best_t}
 
 
 func _invalidate_frame_cache() -> void:
 	_last_process_frame = -1
-	_chains_built_process_frame = -1
-	_chains_built_physics_frame = -1
-
-
-func _rebuild_chains_for_physics() -> void:
-	_prune_invalid_mirrors()
-	var visible_outers: Array[Mirror3D] = []
-	var candidate_inners: Array[Mirror3D] = []
-	for mirror: Mirror3D in _mirrors:
-		var active_camera: Camera3D = mirror.prepare_base_state()
-		if mirror.is_visible_in_tree() and mirror._mirror_quad != null:
-			candidate_inners.append(mirror)
-		var gate: Dictionary = _evaluate_outer_gate(mirror, active_camera)
-		if bool(gate["visible"]) and mirror.prepare_camera_only():
-			visible_outers.append(mirror)
-	_rebuild_reflection_chains(visible_outers, candidate_inners)
 
 
 func _update_all_mirrors(delta: float) -> void:
@@ -208,8 +361,6 @@ func _update_all_mirrors(delta: float) -> void:
 			)
 
 	_rebuild_reflection_chains(visible_outers, candidate_inners)
-	_chains_built_process_frame = Engine.get_process_frames()
-	_chains_built_physics_frame = Engine.get_physics_frames()
 	_schedule_viewports(visible_outers, outer_distances)
 
 
@@ -277,7 +428,7 @@ func _rebuild_reflection_chains(
 		# Longer chains: [inner, ..., outer]. Each chain extends a valid chain one size shorter
 		# by putting one more mirror in front of its innermost mirror.
 		var shorter_chains: Array = [chains[0]]
-		for _chain_size: int in range(2, _get_chain_depth() + 1):
+		for _chain_size: int in range(2, render_depth + 1):
 			var longer_chains: Array = []
 			for existing: Array in shorter_chains:
 				for innermost: Mirror3D in candidate_inners:
@@ -291,11 +442,6 @@ func _rebuild_reflection_chains(
 			shorter_chains = longer_chains
 
 		_chains_by_outer[outer] = chains
-
-
-## Longest chain of mirrors built for linking and drawing.
-func _get_chain_depth() -> int:
-	return maxi(render_depth, MIN_LINK_DEPTH)
 
 
 func _schedule_viewports(
@@ -401,8 +547,8 @@ func _get_view_path(chain: Array) -> Array:
 
 
 # Renders one reflected view of chain[0] for the chain [inner, ..., outer].
-# The view uses the viewpoint of the camera that draws this glass, combines the pigments of every
-# mirror in the chain (RYB additive mixing), and keeps the inner mirror's own reveal/dissolve type.
+# The view uses the viewpoint of the camera that draws this glass and combines the pigments of every
+# mirror in the chain (RYB additive mixing).
 func _configure_chain_view(
 	inner_m: Mirror3D,
 	chain: Array,
@@ -431,10 +577,7 @@ func _configure_chain_view(
 
 	var within_range: bool = inner_m.is_within_activation_distance(dist_to_glass)
 	var mixed_pigment: Pigments.Pigment = Pigments.mix_mirror_chain_pigment(chain)
-	var mixed_mask: int = Pigments.compute_mirror_cull_mask(
-		mixed_pigment,
-		inner_m.mirror_type == Mirror3D.MirrorType.REVEAL
-	)
+	var mixed_mask: int = Pigments.compute_mirror_cull_mask(mixed_pigment)
 	inner_m.configure_reflected_view(
 		observer_pos,
 		mixed_mask,
@@ -592,7 +735,8 @@ func _is_chain_geometrically_valid(chain: Array[Mirror3D], observer_pos: Vector3
 				poly[p_idx] = receiving.reflect_point(poly[p_idx])
 
 	# 3. Verify that consecutive mirrors have an unoccluded front-face sightline in the
-	# reflected-world of the governing sub-chain (so dissolved manifest objects do not block chains).
+	# reflected-world of the governing sub-chain. An entity in the world stays on its manifest
+	# layer, so its semi-transparent reflection does not block that sightline.
 	for i: int in range(count - 1):
 		if not _is_chain_segment_unoccluded(chain, i):
 			return false
@@ -611,11 +755,9 @@ func _is_chain_segment_unoccluded(chain: Array[Mirror3D], seg_idx: int) -> bool:
 	var space_state: PhysicsDirectSpaceState3D = world.direct_space_state
 
 	var sub_chain: Array = chain.slice(seg_idx + 1)
-	var governing_mirror: Mirror3D = sub_chain[0] as Mirror3D
 	var mixed_pigment: Pigments.Pigment = Pigments.mix_mirror_chain_pigment(sub_chain)
-	var is_reveal: bool = governing_mirror.mirror_type == Mirror3D.MirrorType.REVEAL
 	var segment_mask: int = (
-		Pigments.compute_mirror_cull_mask(mixed_pigment, is_reveal)
+		Pigments.compute_mirror_cull_mask(mixed_pigment)
 		& Pigments.REFLECTED_OCCLUSION_MASK
 	)
 
