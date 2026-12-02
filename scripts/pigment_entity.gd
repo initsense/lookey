@@ -31,7 +31,8 @@ const MAX_EDITOR_HIDDEN_TRANSPARENCY: float = 0.95
 ## Project setting for how see-through an in-world entity looks inside a compatible mirror.
 const IN_WORLD_REFLECTION_TRANSPARENCY_SETTING: String = "lookey/mirrors/in_world_reflection_transparency"
 ## Default mirror ghost transparency (0 = solid, 1 = invisible).
-const DEFAULT_IN_WORLD_REFLECTION_TRANSPARENCY: float = 0.6
+## Kept low enough that a flat hatch still reads as its pigment instead of an empty hole.
+const DEFAULT_IN_WORLD_REFLECTION_TRANSPARENCY: float = 0.35
 ## Meta flag on the runtime mesh that mirrors draw for an entity that is in the world.
 const REFLECTION_GHOST_META: StringName = &"mirror_reflection_ghost"
 ## How many frames to keep trying to build a ghost while a CSG mesh is still baking.

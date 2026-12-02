@@ -250,7 +250,7 @@ options_menu={
 [lookey]
 
 editor/hidden_entity_transparency=0.55
-mirrors/in_world_reflection_transparency=0.6
+mirrors/in_world_reflection_transparency=0.35
 mirrors/max_render_depth=3
 
 [physics]
