@@ -1,4 +1,4 @@
-[gd_resource type="NoiseTexture2D" format=3]
+[gd_resource type="NoiseTexture2D" format=3 uid="uid://cx21uklpjs04n"]
 
 [sub_resource type="FastNoiseLite" id="FastNoiseLite_default"]
 

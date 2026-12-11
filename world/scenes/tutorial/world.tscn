@@ -1,7 +1,7 @@
 [gd_scene format=3 uid="uid://c3nahasql152r"]
 
 [ext_resource type="Environment" uid="uid://sv7cho776efp" path="res://world/scenes/tutorial/environments/daylight/daylight_environment.tres" id="1_htpnr"]
-[ext_resource type="PackedScene" path="res://entities/mirror/mirror_sun.tscn" id="2_1xtl4"]
+[ext_resource type="PackedScene" uid="uid://4l1bj3pph6wk" path="res://entities/mirror/mirror_sun.tscn" id="2_1xtl4"]
 [ext_resource type="PackedScene" uid="uid://8du2atgbgggs" path="res://entities/player/player.tscn" id="3_8gk7p"]
 [ext_resource type="PackedScene" uid="uid://bdiokwvaitqet" path="res://prefabs/tile.glb" id="3_y01xf"]
 [ext_resource type="PackedScene" uid="uid://delu2qjrw6teu" path="res://entities/mirror/mirror.tscn" id="4_5guk6"]
@@ -827,11 +827,9 @@ cull_mask = 294915
 
 [node name="Mirror5" parent="Mirrors" unique_id=1055948789 instance=ExtResource("4_5guk6")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12, 0, -12)
-cull_mask = 520195
 
 [node name="Mirror14" parent="Mirrors" unique_id=2085135774 instance=ExtResource("4_5guk6")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 4, 0, -6)
-cull_mask = 520195
 
 [node name="Mirror6" parent="Mirrors" unique_id=765923038 instance=ExtResource("4_5guk6")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -20, 0, -12)

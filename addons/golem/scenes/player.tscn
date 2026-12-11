@@ -1,4 +1,4 @@
-[gd_scene load_steps=33 format=3 uid="uid://bgkmxyw21pc1m"]
+[gd_scene format=3 uid="uid://bgkmxyw21pc1m"]
 
 [ext_resource type="Script" uid="uid://de2sqbhiahmo6" path="res://addons/golem/scripts/player_character.gd" id="1_ms4x1"]
 [ext_resource type="PackedScene" uid="uid://dmyrflud401tg" path="res://addons/golem/scenes/godot_plush_skin.tscn" id="2_mtsks"]
@@ -18,10 +18,10 @@
 [ext_resource type="LabelSettings" uid="uid://sescerp70o6b" path="res://addons/golem/assets/fonts/LabelFontSettings.tres" id="17_c1i0s"]
 [ext_resource type="Script" uid="uid://d2tif6xsjkwnw" path="res://addons/golem/scripts/state_machine/ragdoll_state.gd" id="17_pdxi8"]
 [ext_resource type="Script" uid="uid://chnbi4s1tf7pa" path="res://addons/golem/scripts/debug/DebugHUDScript.gd" id="17_qmq2g"]
-[ext_resource type="Script" path="res://addons/golem/scripts/state_machine/slide_state.gd" id="18_slide"]
-[ext_resource type="Script" path="res://addons/golem/scripts/state_machine/wall_run_state.gd" id="19_wall"]
-[ext_resource type="Script" path="res://addons/golem/grab/player_grab.gd" id="20_grab"]
-[ext_resource type="Script" path="res://addons/golem/grab/crosshair.gd" id="21_cross"]
+[ext_resource type="Script" uid="uid://bk5cdjr3cyu0a" path="res://addons/golem/scripts/state_machine/slide_state.gd" id="18_slide"]
+[ext_resource type="Script" uid="uid://k7r3kqqxuyjp" path="res://addons/golem/scripts/state_machine/wall_run_state.gd" id="19_wall"]
+[ext_resource type="Script" uid="uid://cdqb0xt18iq4c" path="res://addons/golem/grab/player_grab.gd" id="20_grab"]
+[ext_resource type="Script" uid="uid://cal28qmx7y0av" path="res://addons/golem/grab/crosshair.gd" id="21_cross"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_xhngq"]
 
@@ -71,7 +71,7 @@ random_pitch = 1.2
 streams_count = 1
 stream_0/stream = ExtResource("8_s241m")
 
-[node name="Player" type="CharacterBody3D"]
+[node name="Player" type="CharacterBody3D" unique_id=53534553]
 collision_mask = 2
 axis_lock_angular_x = true
 axis_lock_angular_y = true
@@ -89,31 +89,31 @@ moveRightAction = "move_right"
 runAction = "run"
 jumpAction = "jump"
 
-[node name="CollisionCapsule" type="CollisionShape3D" parent="."]
+[node name="CollisionCapsule" type="CollisionShape3D" parent="." unique_id=326287453]
 unique_name_in_owner = true
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
 shape = SubResource("CapsuleShape3D_xhngq")
 
-[node name="CamHolder" type="SpringArm3D" parent="."]
+[node name="CamHolder" type="SpringArm3D" parent="." unique_id=484880228]
 unique_name_in_owner = true
 transform = Transform3D(-1, 0, -8.74228e-08, 0, 1, 0, 8.74228e-08, 0, -1, 0, 1, 0)
 collision_mask = 2
 script = ExtResource("9_qmq2g")
 
-[node name="Camera3D" type="Camera3D" parent="CamHolder"]
+[node name="Camera3D" type="Camera3D" parent="CamHolder" unique_id=1599655835]
 unique_name_in_owner = true
 
-[node name="VisualRoot" type="Node3D" parent="."]
+[node name="VisualRoot" type="Node3D" parent="." unique_id=981903086]
 unique_name_in_owner = true
 
-[node name="GodotPlushSkin" parent="VisualRoot" instance=ExtResource("2_mtsks")]
+[node name="GodotPlushSkin" parent="VisualRoot" unique_id=392796779 instance=ExtResource("2_mtsks")]
 unique_name_in_owner = true
 
-[node name="ParticlesManager" type="Node3D" parent="VisualRoot"]
+[node name="ParticlesManager" type="Node3D" parent="VisualRoot" unique_id=1460855513]
 unique_name_in_owner = true
 script = ExtResource("3_v44tt")
 
-[node name="MovementDust" type="GPUParticles3D" parent="VisualRoot"]
+[node name="MovementDust" type="GPUParticles3D" parent="VisualRoot" unique_id=386043855]
 unique_name_in_owner = true
 material_override = ExtResource("4_j7qt1")
 cast_shadow = 0
@@ -121,191 +121,192 @@ lifetime = 0.8
 process_material = SubResource("ParticleProcessMaterial_dhnoe")
 draw_pass_1 = SubResource("QuadMesh_bw4i7")
 
-[node name="AudioRoot" type="Node3D" parent="."]
+[node name="AudioRoot" type="Node3D" parent="." unique_id=1327572306]
 
-[node name="FootStepAudio" type="AudioStreamPlayer3D" parent="AudioRoot"]
+[node name="FootStepAudio" type="AudioStreamPlayer3D" parent="AudioRoot" unique_id=684698736]
 unique_name_in_owner = true
 stream = SubResource("AudioStreamRandomizer_sxclc")
 max_polyphony = 3
 
-[node name="ImpactAudio" type="AudioStreamPlayer3D" parent="AudioRoot"]
+[node name="ImpactAudio" type="AudioStreamPlayer3D" parent="AudioRoot" unique_id=1898730056]
 unique_name_in_owner = true
 stream = SubResource("AudioStreamRandomizer_3vpnr")
 volume_db = 5.0
 max_polyphony = 3
 
-[node name="WaveAudio" type="AudioStreamPlayer3D" parent="AudioRoot"]
+[node name="WaveAudio" type="AudioStreamPlayer3D" parent="AudioRoot" unique_id=1520649461]
 unique_name_in_owner = true
 stream = SubResource("AudioStreamRandomizer_fvg16")
 
-[node name="StateMachine" type="Node" parent="." node_paths=PackedStringArray("initial_state")]
+[node name="StateMachine" type="Node" parent="." unique_id=169355829 node_paths=PackedStringArray("initial_state")]
 script = ExtResource("9_pxnim")
 initial_state = NodePath("IdleState")
 
-[node name="IdleState" type="Node" parent="StateMachine"]
+[node name="IdleState" type="Node" parent="StateMachine" unique_id=776540184]
 script = ExtResource("10_wmnke")
 metadata/_custom_type_script = "uid://stil4xkf3tk0"
 
-[node name="WalkState" type="Node" parent="StateMachine"]
+[node name="WalkState" type="Node" parent="StateMachine" unique_id=401937400]
 script = ExtResource("11_v44tt")
 metadata/_custom_type_script = "uid://blt7dest23fk0"
 
-[node name="RunState" type="Node" parent="StateMachine"]
+[node name="RunState" type="Node" parent="StateMachine" unique_id=1307402859]
 script = ExtResource("12_l1d2p")
 metadata/_custom_type_script = "uid://5gk47o641xgt"
 
-[node name="JumpState" type="Node" parent="StateMachine"]
+[node name="JumpState" type="Node" parent="StateMachine" unique_id=941139759]
 script = ExtResource("13_pdxi8")
 metadata/_custom_type_script = "uid://dvu58wf01wils"
 
-[node name="InairState" type="Node" parent="StateMachine"]
+[node name="InairState" type="Node" parent="StateMachine" unique_id=1056560842]
 script = ExtResource("14_8rpwc")
 metadata/_custom_type_script = "uid://bh3rdvokmrar1"
 
-[node name="SlideState" type="Node" parent="StateMachine"]
+[node name="SlideState" type="Node" parent="StateMachine" unique_id=1594136774]
 script = ExtResource("18_slide")
 
-[node name="WallRunState" type="Node" parent="StateMachine"]
+[node name="WallRunState" type="Node" parent="StateMachine" unique_id=776125273]
 script = ExtResource("19_wall")
 
-[node name="RagdollState" type="Node" parent="StateMachine"]
+[node name="RagdollState" type="Node" parent="StateMachine" unique_id=1990933072]
 script = ExtResource("17_pdxi8")
 metadata/_custom_type_script = "uid://d2tif6xsjkwnw"
 
-[node name="Raycasts" type="Node3D" parent="."]
+[node name="Raycasts" type="Node3D" parent="." unique_id=165114055]
 
-[node name="FloorRaycast" type="RayCast3D" parent="Raycasts"]
+[node name="FloorRaycast" type="RayCast3D" parent="Raycasts" unique_id=1040498083]
 unique_name_in_owner = true
 target_position = Vector3(0, -2, 0)
 collision_mask = 2
 
-[node name="DebugHUD" type="CanvasLayer" parent="."]
-visible = false
+[node name="DebugHUD" type="CanvasLayer" parent="." unique_id=2122157545]
 unique_name_in_owner = true
+visible = false
 script = ExtResource("17_qmq2g")
 
-[node name="HBoxContainer" type="HBoxContainer" parent="DebugHUD"]
+[node name="HBoxContainer" type="HBoxContainer" parent="DebugHUD" unique_id=1253325038]
 offset_left = 8.0
 offset_top = 5.0
 offset_right = 312.0
 offset_bottom = 171.0
 
-[node name="VBoxContainer" type="VBoxContainer" parent="DebugHUD/HBoxContainer"]
+[node name="VBoxContainer" type="VBoxContainer" parent="DebugHUD/HBoxContainer" unique_id=569533650]
 layout_mode = 2
 
-[node name="CurrentStateL" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer"]
+[node name="CurrentStateL" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer" unique_id=755960256]
 layout_mode = 2
 text = "Current state :"
 label_settings = ExtResource("17_c1i0s")
 
-[node name="VelocityL" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer"]
+[node name="VelocityL" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer" unique_id=1030108459]
 layout_mode = 2
 text = "Velocity :"
 label_settings = ExtResource("17_c1i0s")
 
-[node name="NbJumpsInAirAllowedL" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer"]
+[node name="NbJumpsInAirAllowedL" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer" unique_id=1627462774]
 layout_mode = 2
 text = "Nb jumps in air allowed :"
 label_settings = ExtResource("17_c1i0s")
 
-[node name="JumpBufferL" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer"]
+[node name="JumpBufferL" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer" unique_id=2061385324]
 layout_mode = 2
 text = "Jump buffer :"
 label_settings = ExtResource("17_c1i0s")
 
-[node name="CoyoteTimeL" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer"]
+[node name="CoyoteTimeL" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer" unique_id=1931154372]
 layout_mode = 2
 text = "Coyote time :"
 label_settings = ExtResource("17_c1i0s")
 
-[node name="VBoxContainer2" type="VBoxContainer" parent="DebugHUD/HBoxContainer"]
+[node name="VBoxContainer2" type="VBoxContainer" parent="DebugHUD/HBoxContainer" unique_id=1406462566]
 layout_mode = 2
 
-[node name="CurrentStateLT" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer2"]
+[node name="CurrentStateLT" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer2" unique_id=616859932]
 unique_name_in_owner = true
 layout_mode = 2
 text = "....."
 label_settings = ExtResource("17_c1i0s")
 
-[node name="VelocityLT" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer2"]
+[node name="VelocityLT" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer2" unique_id=1177733274]
 unique_name_in_owner = true
 layout_mode = 2
 text = "....."
 label_settings = ExtResource("17_c1i0s")
 
-[node name="NbJumpsInAirAllowedLT" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer2"]
+[node name="NbJumpsInAirAllowedLT" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer2" unique_id=526905642]
 unique_name_in_owner = true
 layout_mode = 2
 text = "....."
 label_settings = ExtResource("17_c1i0s")
 
-[node name="JumpBufferLT" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer2"]
+[node name="JumpBufferLT" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer2" unique_id=2071153499]
 unique_name_in_owner = true
 layout_mode = 2
 text = "....."
 label_settings = ExtResource("17_c1i0s")
 
-[node name="CoyoteTimeLT" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer2"]
+[node name="CoyoteTimeLT" type="Label" parent="DebugHUD/HBoxContainer/VBoxContainer2" unique_id=919760085]
 unique_name_in_owner = true
 layout_mode = 2
 text = "....."
 label_settings = ExtResource("17_c1i0s")
 
-[node name="HBoxContainer2" type="HBoxContainer" parent="DebugHUD"]
+[node name="HBoxContainer2" type="HBoxContainer" parent="DebugHUD" unique_id=504561388]
 offset_left = 920.0
 offset_top = 7.0
 offset_right = 1251.0
 offset_bottom = 105.0
 
-[node name="VBoxContainer3" type="VBoxContainer" parent="DebugHUD/HBoxContainer2"]
+[node name="VBoxContainer3" type="VBoxContainer" parent="DebugHUD/HBoxContainer2" unique_id=1396170426]
 layout_mode = 2
 
-[node name="ModelOrientationL" type="Label" parent="DebugHUD/HBoxContainer2/VBoxContainer3"]
+[node name="ModelOrientationL" type="Label" parent="DebugHUD/HBoxContainer2/VBoxContainer3" unique_id=2054532529]
 layout_mode = 2
 text = "Model orientation :"
 label_settings = ExtResource("17_c1i0s")
 
-[node name="CameraModeL" type="Label" parent="DebugHUD/HBoxContainer2/VBoxContainer3"]
+[node name="CameraModeL" type="Label" parent="DebugHUD/HBoxContainer2/VBoxContainer3" unique_id=311131407]
 layout_mode = 2
 text = "Camera mode :"
 label_settings = ExtResource("17_c1i0s")
 
-[node name="FramesPerSecondL" type="Label" parent="DebugHUD/HBoxContainer2/VBoxContainer3"]
+[node name="FramesPerSecondL" type="Label" parent="DebugHUD/HBoxContainer2/VBoxContainer3" unique_id=45724743]
 layout_mode = 2
 text = "Frames per second :"
 label_settings = ExtResource("17_c1i0s")
 
-[node name="VBoxContainer4" type="VBoxContainer" parent="DebugHUD/HBoxContainer2"]
+[node name="VBoxContainer4" type="VBoxContainer" parent="DebugHUD/HBoxContainer2" unique_id=523855129]
 layout_mode = 2
 
-[node name="ModelOrientationLT" type="Label" parent="DebugHUD/HBoxContainer2/VBoxContainer4"]
+[node name="ModelOrientationLT" type="Label" parent="DebugHUD/HBoxContainer2/VBoxContainer4" unique_id=461594516]
 unique_name_in_owner = true
 layout_mode = 2
 text = "....."
 label_settings = ExtResource("17_c1i0s")
 
-[node name="CameraModeLT" type="Label" parent="DebugHUD/HBoxContainer2/VBoxContainer4"]
+[node name="CameraModeLT" type="Label" parent="DebugHUD/HBoxContainer2/VBoxContainer4" unique_id=2033739256]
 unique_name_in_owner = true
 layout_mode = 2
 text = "....."
 label_settings = ExtResource("17_c1i0s")
 
-[node name="FramesPerSecondLT" type="Label" parent="DebugHUD/HBoxContainer2/VBoxContainer4"]
+[node name="FramesPerSecondLT" type="Label" parent="DebugHUD/HBoxContainer2/VBoxContainer4" unique_id=187749945]
 unique_name_in_owner = true
 layout_mode = 2
 text = "....."
 label_settings = ExtResource("17_c1i0s")
 
-[node name="Grab" type="Node" parent="."]
+[node name="Grab" type="Node" parent="." unique_id=296580101]
 process_physics_priority = 10
 editor_description = "Picks up the object under the crosshair. E or the left mouse button lifts it, the wheel sets how far away it sits, T and the mouse turn it, and a left click throws it."
 script = ExtResource("20_grab")
 
-[node name="Crosshair" type="CanvasLayer" parent="."]
-layer = 20
+[node name="Crosshair" type="CanvasLayer" parent="." unique_id=19295224]
 editor_description = "The pickup mark in the middle of the view. It stays up while the debug readout is hidden."
+layer = 20
 
-[node name="Mark" type="Control" parent="Crosshair"]
+[node name="Mark" type="Control" parent="Crosshair" unique_id=265167052]
+editor_description = "A hollow circle that grows with the window, with a dark edge so it stays easy to see. It fills when you look at something you can pick up, and a ring appears outside it while you are holding something."
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -313,5 +314,4 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-editor_description = "A hollow circle that grows with the window, with a dark edge so it stays easy to see. It fills when you look at something you can pick up, and a ring appears outside it while you are holding something."
 script = ExtResource("21_cross")

@@ -1,5 +1,4 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="StandardMaterial3D" format=3 uid="uid://4teqh8xn84kr"]
 
 [resource]
 resource_name = "White pigment"
-albedo_color = Color(1, 1, 1, 1)

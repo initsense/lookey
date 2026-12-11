@@ -1,4 +1,4 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="StandardMaterial3D" format=3 uid="uid://daap3q5sf6puj"]
 
 [resource]
 resource_name = "Orange pigment"

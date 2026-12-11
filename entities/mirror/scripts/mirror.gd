@@ -700,7 +700,7 @@ func is_quad_in_camera_frustum(camera: Camera3D) -> bool:
 		quad_pos - quad_right * half_x + quad_up * half_y,
 	])
 	for plane: Plane in get_camera_frustum_planes(camera):
-		poly = _clip_poly_against_frustum_plane(poly, plane)
+		poly = Mirror3D._clip_poly_against_frustum_plane(poly, plane)
 		if poly.is_empty():
 			return false
 	return true
@@ -1548,7 +1548,7 @@ func _compute_raw_visible_uv_and_footprint(
 
 	var frustum_planes: Array[Plane] = get_camera_frustum_planes(active_camera)
 	for plane: Plane in frustum_planes:
-		poly = _clip_poly_against_frustum_plane(poly, plane)
+		poly = Mirror3D._clip_poly_against_frustum_plane(poly, plane)
 		if poly.is_empty():
 			break
 

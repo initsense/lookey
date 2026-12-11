@@ -1,4 +1,4 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="StandardMaterial3D" format=3 uid="uid://d18ay6cm8cfpp"]
 
 [resource]
 resource_name = "Blue pigment"

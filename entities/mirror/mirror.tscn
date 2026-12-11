@@ -14,6 +14,8 @@ resource_local_to_scene = true
 render_priority = 0
 shader = ExtResource("2_qi7e4")
 shader_parameter/color = Color(0.9, 0.97, 0.94, 1)
+shader_parameter/inactive_color = Color(0.55, 0.6, 0.59, 1)
+shader_parameter/reflection_mix = 1.0
 shader_parameter/mirror_texture_linear = SubResource("ViewportTexture_rw7y7")
 shader_parameter/use_mirror_texture_linear = true
 shader_parameter/direct_uv_rect = Vector4(0, 0, 1, 1)
@@ -25,6 +27,7 @@ shader_parameter/use_reflected_views = false
 shader_parameter/reflected_observers = PackedVector3Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 shader_parameter/reflected_textures = null
 shader_parameter/reflected_border_colors = PackedColorArray(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/reflected_mixes = PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0)
 
 [sub_resource type="QuadMesh" id="QuadMesh_5i7m6"]
 resource_local_to_scene = true
@@ -39,6 +42,8 @@ resource_local_to_scene = true
 render_priority = 0
 shader = ExtResource("2_qi7e4")
 shader_parameter/color = Color(0.9, 0.97, 0.94, 1)
+shader_parameter/inactive_color = Color(0.55, 0.6, 0.59, 1)
+shader_parameter/reflection_mix = 1.0
 shader_parameter/mirror_texture_linear = SubResource("ViewportTexture_reflected")
 shader_parameter/use_mirror_texture_linear = true
 shader_parameter/direct_uv_rect = Vector4(0, 0, 1, 1)
@@ -50,6 +55,7 @@ shader_parameter/use_reflected_views = false
 shader_parameter/reflected_observers = PackedVector3Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 shader_parameter/reflected_textures = null
 shader_parameter/reflected_border_colors = PackedColorArray(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/reflected_mixes = PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0)
 
 [sub_resource type="QuadMesh" id="QuadMesh_reflected"]
 resource_local_to_scene = true
@@ -67,7 +73,7 @@ size = Vector3(3.25, 2.375, 0.375)
 [node name="Mirror" type="Node3D" unique_id=1528812690]
 editor_description = "A planar mirror that reflects the room, matches the player camera's resolution up close, lowers sharpness with distance, and shows compatible colored objects so they can be shot into or out of the world."
 script = ExtResource("1_mtvun")
-cull_mask = 520703
+cull_mask = 520195
 size = Vector2(2.9, 2)
 distortion_texture = ExtResource("5_dnoise")
 
@@ -265,7 +271,7 @@ shape = SubResource("BoxShape3D_frame")
 editor_description = "Visual 3D frame mesh of the mirror. Its imported static collider is disabled so the mirror's own Collider node on layer 12 handles solid collision and grabbing."
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 0, 0, 0)
 
-[node name="mirror_collision" parent="mirror" index="1"]
+[node name="mirror_collision" parent="mirror" index="1" unique_id=356953433]
 collision_layer = 0
 collision_mask = 0
 

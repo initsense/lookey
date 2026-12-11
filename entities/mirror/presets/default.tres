@@ -1,6 +1,6 @@
-[gd_resource type="Resource" script_class="MirrorPreset" format=3]
+[gd_resource type="Resource" script_class="MirrorPreset" format=3 uid="uid://ctq1qplqq4xnw"]
 
-[ext_resource type="Script" path="res://entities/mirror/scripts/mirror_preset.gd" id="1_mpres"]
+[ext_resource type="Script" uid="uid://daajm2h2feeee" path="res://entities/mirror/scripts/mirror_preset.gd" id="1_mpres"]
 [ext_resource type="Texture2D" path="res://entities/mirror/presets/default_distortion_noise.tres" id="2_dnoise"]
 
 [resource]

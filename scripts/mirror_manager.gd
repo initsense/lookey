@@ -645,7 +645,7 @@ func _is_chain_reflection_in_player_frustum(chain: Array) -> bool:
 		for p_idx: int in poly.size():
 			poly[p_idx] = m.reflect_point(poly[p_idx])
 	for plane: Plane in outer.get_camera_frustum_planes(cam):
-		poly = outer._clip_poly_against_frustum_plane(poly, plane)
+		poly = Mirror3D._clip_poly_against_frustum_plane(poly, plane)
 		if poly.is_empty():
 			return false
 	return true
