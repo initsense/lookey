@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  GODOT_VERSION: '4.7'
+  GODOT_VERSION: '4.8'
   GODOT_STATUS: 'stable'
 
 concurrency:
@@ -62,9 +62,11 @@ jobs:
             "templates/macos.zip" \
             -d "$TEMPLATE_DIR"
 
+          # Metal 4.0 macOS templates have no Frameworks directory. zip -d fails the step
+          # when a listed path is missing, and the release export does not need the debug binary.
           zip -q -d "$TEMPLATE_DIR/macos.zip" \
             "macos_template.app/Contents/MacOS/godot_macos_debug*" \
-            "macos_template.app/Contents/Frameworks/*"
+            "macos_template.app/Contents/Frameworks/*" || true
 
           ln -sf linux_release.x86_64 "$TEMPLATE_DIR/linux_debug.x86_64"
           ln -sf windows_release_x86_64.exe "$TEMPLATE_DIR/windows_debug_x86_64.exe"
@@ -120,7 +122,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          PATTERN='^(feat|fix|docs|style|refactor|test|chore)(\([a-z0-9._/-]+\))?: [a-z].*[^.]$'
+          PATTERN='^(feat|fix|docs|style|refactor|test|chore)(\([a-zA-Z0-9._/-]+\))?: [a-z].*[^.]$'
           status=0
 
           echo "Checking PR title: $PR_TITLE"

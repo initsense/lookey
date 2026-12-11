@@ -1,3 +1,4 @@
+@tool
 extends Node
 ## Coordinates all mirrors in the current scene.
 ## Gates off-screen, back-facing, occluded, and beyond-opaque-distance mirrors first,
@@ -59,17 +60,36 @@ var _mirrors: Array[Mirror3D] = []
 var _chains_by_outer: Dictionary[Mirror3D, Array] = {}
 var _last_process_frame: int = -1
 var _tree_connected: bool = false
+## Overrides Engine.is_editor_hint() in headless tests (0 uses the engine, 1 forces editor, -1 forces runtime).
+var _editor_hint_override: int = 0
 
 
 func _ready() -> void:
-	if Engine.is_editor_hint():
+	_load_render_depth()
+	if not ProjectSettings.settings_changed.is_connected(_on_project_settings_changed):
+		ProjectSettings.settings_changed.connect(_on_project_settings_changed)
+	if _is_editor_mode():
 		return
-	render_depth = int(ProjectSettings.get_setting(RENDER_DEPTH_SETTING, DEFAULT_RENDER_DEPTH))
 	var tree := get_tree()
 	if tree != null and not _tree_connected:
 		tree.node_added.connect(_on_scene_node_added)
 		_tree_connected = true
 	call_deferred("_configure_scene_shadow_casters")
+
+
+func _load_render_depth() -> void:
+	render_depth = int(ProjectSettings.get_setting(RENDER_DEPTH_SETTING, DEFAULT_RENDER_DEPTH))
+
+
+func _on_project_settings_changed() -> void:
+	_load_render_depth()
+
+
+## True in the editor, or in a headless test that forces editor mode.
+func _is_editor_mode() -> bool:
+	if _editor_hint_override != 0:
+		return _editor_hint_override > 0
+	return Engine.is_editor_hint()
 
 
 func _on_scene_node_added(node: Node) -> void:
@@ -97,8 +117,6 @@ func _apply_shadow_caster_margin(geom: GeometryInstance3D) -> void:
 
 
 func _process(delta: float) -> void:
-	if Engine.is_editor_hint():
-		return
 	step_frame(delta)
 
 
@@ -125,8 +143,6 @@ func unregister_mirror(mirror: Mirror3D) -> void:
 
 ## Runs the per-frame mirror update and nested reflection scheduler once per process frame.
 func step_frame(delta: float) -> void:
-	if Engine.is_editor_hint():
-		return
 	var frame: int = Engine.get_process_frames()
 	if frame == _last_process_frame:
 		return
@@ -335,12 +351,20 @@ func _invalidate_frame_cache() -> void:
 
 func _update_all_mirrors(delta: float) -> void:
 	_prune_invalid_mirrors()
+	if _is_editor_mode() and not _editor_viewport_is_showing():
+		_pause_all_mirrors()
+		return
 
 	var visible_outers: Array[Mirror3D] = []
 	var candidate_inners: Array[Mirror3D] = []
 	var outer_distances: Dictionary[Mirror3D, float] = {}
+	var allow_nested: bool = _editor_allows_nested_reflections()
 
 	for mirror: Mirror3D in _mirrors:
+		if not _mirror_participates(mirror):
+			mirror.freeze_reflected_view(false)
+			mirror.set_direct_viewport_active(false, false, -1.0, true)
+			continue
 		var active_camera: Camera3D = mirror.prepare_base_state()
 		if mirror.is_visible_in_tree() and mirror._mirror_quad != null:
 			candidate_inners.append(mirror)
@@ -360,8 +384,77 @@ func _update_all_mirrors(delta: float) -> void:
 				bool(gate["force_opaque"])
 			)
 
+	if not allow_nested:
+		for mirror: Mirror3D in _mirrors:
+			if _mirror_participates(mirror):
+				mirror.freeze_reflected_view(false)
+		for outer: Mirror3D in visible_outers:
+			outer.set_direct_viewport_active(true, false, outer_distances.get(outer, -1.0), false)
+		return
+
 	_rebuild_reflection_chains(visible_outers, candidate_inners)
 	_schedule_viewports(visible_outers, outer_distances)
+
+
+## Pauses every mirror. Used when the 3D editor viewport is hidden.
+func _pause_all_mirrors() -> void:
+	for mirror: Mirror3D in _mirrors:
+		if mirror == null or not is_instance_valid(mirror):
+			continue
+		mirror.freeze_reflected_view(false)
+		mirror.set_direct_viewport_active(false, false, -1.0, true)
+
+
+## The editor singleton exists only while the editor is open. Headless runs report it but cannot retrieve it.
+func _editor_interface() -> Object:
+	if not Engine.is_editor_hint() or not Engine.has_singleton(&"EditorInterface"):
+		return null
+	return Engine.get_singleton(&"EditorInterface")
+
+
+## True when the 3D editor can show a reflection. Headless editor-mode tests have no editor viewport.
+func _editor_viewport_is_showing() -> bool:
+	if not _is_editor_mode():
+		return true
+	var editor_interface: Object = _editor_interface()
+	if editor_interface == null:
+		return _editor_hint_override > 0
+	var editor_vp: SubViewport = editor_interface.call(&"get_editor_viewport_3d") as SubViewport
+	if editor_vp == null or not editor_vp.is_inside_tree():
+		return false
+	# SubViewport has no is_visible_in_tree(). The container that shows it does.
+	var host: Node = editor_vp.get_parent()
+	while host != null and not host.has_method(&"is_visible_in_tree"):
+		host = host.get_parent()
+	if host != null:
+		return bool(host.call(&"is_visible_in_tree"))
+	return true
+
+
+## Nested glass stays off while editing the mirror scene itself. A level scene draws it.
+func _editor_allows_nested_reflections() -> bool:
+	if not _is_editor_mode():
+		return true
+	if _editor_interface() == null:
+		return _editor_hint_override > 0
+	var edited_root: Node = get_tree().edited_scene_root if get_tree() != null else null
+	if edited_root == null or edited_root is Mirror3D:
+		return false
+	return _editor_viewport_is_showing()
+
+
+## Editor updates stay on the open scene tab. Other tabs and the standalone mirror scene do not cross-link.
+func _mirror_participates(mirror: Mirror3D) -> bool:
+	if mirror == null or not is_instance_valid(mirror) or not mirror.is_inside_tree():
+		return false
+	if not _is_editor_mode():
+		return true
+	if _editor_interface() == null:
+		return _editor_hint_override > 0
+	var edited_root: Node = get_tree().edited_scene_root if get_tree() != null else null
+	if edited_root == null:
+		return false
+	return mirror == edited_root or edited_root.is_ancestor_of(mirror)
 
 
 ## Evaluates outer-mirror visibility gates in cheapest-first order:
@@ -517,8 +610,7 @@ func _schedule_viewports(
 					chain,
 					slots[i],
 					nested_keys_by_mirror.get(m, PackedStringArray()),
-					keys[i],
-					visible_outer_set
+					keys[i]
 				):
 					used_slots_by_mirror[m][slots[i]] = true
 
@@ -554,12 +646,14 @@ func _configure_chain_view(
 	chain: Array,
 	slot: int,
 	nested_keys: PackedStringArray,
-	key: String,
-	visible_outer_set: Dictionary[Mirror3D, bool]
+	key: String
 ) -> bool:
 	var observer_pos: Vector3
+	var parent_viewport: Viewport = null
 	if chain.size() == 2:
-		observer_pos = _get_reflected_observer_for_outer(chain[1])
+		var outer_mirror: Mirror3D = chain[1]
+		observer_pos = _get_reflected_observer_for_outer(outer_mirror)
+		parent_viewport = outer_mirror._mirror_viewport
 	else:
 		# The glass is drawn inside the next mirror's own reflected view, so use that view's camera.
 		var seen_through: Mirror3D = chain[1]
@@ -568,12 +662,17 @@ func _configure_chain_view(
 		if parent_camera == null:
 			return false
 		observer_pos = parent_camera.global_position
+		var parent_slot: int = seen_through.get_reflected_slot(parent_key)
+		if parent_slot >= 0 and parent_slot < seen_through._reflected_viewports.size():
+			parent_viewport = seen_through._reflected_viewports[parent_slot]
+
+	if parent_viewport != null:
+		inner_m.set_reflected_slot_parent(slot, parent_viewport)
 
 	var dist_to_glass: float = inner_m.get_distance_to_glass(observer_pos)
-	if not visible_outer_set.has(inner_m):
-		var outer_cam: Camera3D = (chain[chain.size() - 1] as Mirror3D)._get_active_camera()
-		if is_instance_valid(outer_cam):
-			inner_m.update_reflected_resolution_for_camera(outer_cam, dist_to_glass)
+	var outer_cam: Camera3D = (chain[chain.size() - 1] as Mirror3D)._get_active_camera()
+	if is_instance_valid(outer_cam):
+		inner_m.update_reflected_slot_resolution(slot, outer_cam, dist_to_glass)
 
 	var within_range: bool = inner_m.is_within_activation_distance(dist_to_glass)
 	var mixed_pigment: Pigments.Pigment = Pigments.mix_mirror_chain_pigment(chain)
@@ -589,6 +688,9 @@ func _configure_chain_view(
 
 
 func _has_unoccluded_sightline_to_mirror(observer_pos: Vector3, mirror: Mirror3D) -> bool:
+	# The editor does not step physics, and the camera often sits outside the room's colliders.
+	if _is_editor_mode():
+		return true
 	if mirror == null or mirror._mirror_quad == null:
 		return false
 	var world: World3D = mirror.get_world_3d()
@@ -745,6 +847,8 @@ func _is_chain_geometrically_valid(chain: Array[Mirror3D], observer_pos: Vector3
 
 
 func _is_chain_segment_unoccluded(chain: Array[Mirror3D], seg_idx: int) -> bool:
+	if _is_editor_mode():
+		return true
 	var mirror_a: Mirror3D = chain[seg_idx]
 	var mirror_b: Mirror3D = chain[seg_idx + 1]
 	if mirror_a == null or mirror_b == null or mirror_a._mirror_quad == null or mirror_b._mirror_quad == null:

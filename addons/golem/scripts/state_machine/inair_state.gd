@@ -104,6 +104,8 @@ func move(delta: float):
 
 
 func impact_audio_playing():
+	if not cR.can_hear_footsteps:
+		return
 	# Louder as the landing speed approaches two seconds of falling.
 	var floor_impact_percent: float = clamp(abs(cR.velocity.y), 0.0, IMPACT_FULL_SPEED) / IMPACT_FULL_SPEED
 	cR.impact_audio.volume_db = linear_to_db(remap(floor_impact_percent, 0.0, 1.0, 0.5, 2.0))

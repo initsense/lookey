@@ -25,6 +25,7 @@ values = {
 "can_continuous_run": false,
 "can_follow_cam_pos_when_aimed": true,
 "can_headbob": true,
+"can_hear_footsteps": true,
 "can_hit_wall_cut_velocity": true,
 "can_landing_shake": true,
 "can_ragdoll_on_floor_only": true,

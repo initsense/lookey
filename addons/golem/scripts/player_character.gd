@@ -323,6 +323,10 @@ var vault_pop_on_end: bool = false
 
 @export_category("Model")
 
+@export_group("Audio")
+## Plays footstep and landing impact sounds. Off keeps movement silent.
+@export var can_hear_footsteps: bool = true
+
 @export_group("Rotation")
 ## How quickly the model turns toward its facing direction, in radians per second.
 @export var model_rot_speed : float
@@ -405,11 +409,15 @@ func _ready():
 	nb_jumps_in_air_allowed_ref = nb_jumps_in_air_allowed
 	coyote_jump_cooldown_ref = coyote_jump_cooldown
 	
-	#set char model audios effects
-	godot_plush_skin.footstep.connect(func(intensity : float = 1.0):
-		foot_step_audio.volume_db = linear_to_db(intensity)
-		foot_step_audio.play()
-		)
+	godot_plush_skin.footstep.connect(play_footstep)
+
+
+## Plays a footstep at the given loudness. Does nothing while Can Hear Footsteps is off.
+func play_footstep(intensity: float = 1.0) -> void:
+	if not can_hear_footsteps:
+		return
+	foot_step_audio.volume_db = linear_to_db(intensity)
+	foot_step_audio.play()
 
 
 func _process(delta: float):

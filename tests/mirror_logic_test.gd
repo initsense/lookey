@@ -8,8 +8,9 @@ const PIGMENT_ENTITY_SCRIPT := preload("res://scripts/pigment_entity.gd")
 
 
 func after_test() -> void:
-	# Tests change the render depth on the MirrorManager autoload, so put it back.
+	# Tests change the render depth and editor-mode flag on the MirrorManager autoload, so put them back.
 	MirrorManager.render_depth = MirrorManager.DEFAULT_RENDER_DEPTH
+	MirrorManager._editor_hint_override = 0
 
 
 func test_tables() -> void:
@@ -2288,38 +2289,46 @@ func test_tutorial_world_scene_blocks_mirrors_through_closed_door_and_walls() ->
 	player_cam.make_current()
 	var door_entity: PigmentEntity = root.get_node("Pigments/door/PigmentEntity")
 	var traphole_entity: PigmentEntity = root.get_node("Level/traphole/PigmentEntity")
-	var mirror3: Mirror3D = root.get_node("Mirrors/Mirror3")
 	var mirror4: Mirror3D = root.get_node("Mirrors/Mirror4")
-	var inter3: Node = mirror3.get_node("Interaction")
+	var mirror6: Mirror3D = root.get_node("Mirrors/Mirror6")
 	var inter4: Node = mirror4.get_node("Interaction")
+	var inter6: Node = mirror6.get_node("Interaction")
 
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 
-	# 1. Corridor blind side (-10, 0, 10) looking East (+X) at closed door (-6, 0, 10) with Mirror3 (0, 0, 10) behind it:
-	# CamHolder is pre-rotated PI around Y (facing +Z at yaw 0), so player yaw +PI/2 points camera along +X.
+	# The closed yellow door is in the world. The traphole above this corridor starts in the mirror,
+	# so it is invisible and does not block a real-world sightline.
+	assert_bool(door_entity.hidden_entity).is_false()
+	assert_bool(door_entity.is_collidable()).is_true()
+	assert_bool(traphole_entity.hidden_entity).is_true()
+	assert_bool(traphole_entity.is_collidable()).is_false()
+
+	# 1. West of the closed door, looking east. The door fills the corridor, and Mirror6
+	# (the red mirror on the far wall) is not in this view, so it stays paused.
 	player.global_position = Vector3(-10.0, 0.0, 10.0)
 	player.rotation = Vector3(0.0, PI * 0.5, 0.0)
 	await get_tree().physics_frame
 	assert_float((-player_cam.global_basis.z).x).is_greater(0.99)
 	MirrorManager.refresh_now()
-	await _wait_for_link_eval(inter3)
-	assert_int(mirror3._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
+	await _wait_for_link_eval(inter6)
+	assert_int(mirror6._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
 	assert_bool(_shot_hits(root, door_entity)).is_false()
 	assert_bool(door_entity.is_collidable()).is_true()
 
-	# 2. Mirror side (-3, 0, 10) looking East (+X) at Mirror3: door (-6, 0, 10) reflects and dissolves!
-	player.global_position = Vector3(-3.0, 0.0, 10.0)
-	player.rotation = Vector3(0.0, PI * 0.5, 0.0)
+	# 2. Standing in front of Mirror6. The bay is open, so the mirror renders.
+	player.global_position = Vector3(-20.0, 0.0, -8.0)
+	player_cam.global_transform = Transform3D(Basis.IDENTITY, Vector3(-20.0, 1.7, -8.0)).looking_at(
+		mirror6.get_mirror_origin(),
+		Vector3.UP
+	)
 	await get_tree().physics_frame
 	MirrorManager.refresh_now()
-	await _wait_for_link_eval(inter3)
-	assert_int(mirror3._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
-	assert_bool(_shot_hits(root, door_entity)).is_true()
-	assert_bool(door_entity.is_collidable()).is_true()
+	await _wait_for_link_eval(inter6)
+	assert_int(mirror6._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
 
-	# 3. Beneath closed traphole (-20, 0, 10) staring up at Mirror4 (-18, 9, 10) beyond the ceiling:
-	# closed traphole + ceiling block Mirror4 so traphole stays solid and Mirror4 stays paused.
+	# 3. Under Mirror4, looking up. The traphole starts in the mirror, so it is not the solid blocker.
+	# The ceiling around the hole still keeps Mirror4 paused.
 	player.global_position = Vector3(-20.0, 0.0, 10.0)
 	player_cam.global_transform = Transform3D(Basis.IDENTITY, Vector3(-20.0, 1.7, 10.0)).looking_at(
 		mirror4.get_mirror_origin(),
@@ -2329,8 +2338,7 @@ func test_tutorial_world_scene_blocks_mirrors_through_closed_door_and_walls() ->
 	MirrorManager.refresh_now()
 	await _wait_for_link_eval(inter4)
 	assert_int(mirror4._mirror_viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
-	assert_bool(_shot_hits(root, traphole_entity)).is_false()
-	assert_bool(traphole_entity.is_collidable()).is_true()
+	assert_bool(traphole_entity.is_collidable()).is_false()
 
 	root.queue_free()
 
@@ -3121,7 +3129,7 @@ func test_cycle_pigment_respects_the_checkbox_and_the_list() -> void:
 	mirror.free()
 
 
-func test_tutorial_cubes_start_in_the_mirror_and_mirror9_can_change_color() -> void:
+func test_tutorial_cubes_start_in_the_mirror_and_color_cycle_mirrors() -> void:
 	var packed: PackedScene = load("res://world/scenes/tutorial/world.tscn")
 	var root: Node3D = packed.instantiate() as Node3D
 	var hidden_cubes: int = 0
@@ -3130,12 +3138,105 @@ func test_tutorial_cubes_start_in_the_mirror_and_mirror9_can_change_color() -> v
 			continue
 		assert_bool((node as PigmentEntity).hidden_entity).is_true()
 		hidden_cubes += 1
-	assert_int(hidden_cubes).is_equal(15)
-	var mirror9: Mirror3D = root.get_node("Mirrors/Mirror9") as Mirror3D
-	var mirror3: Mirror3D = root.get_node("Mirrors/Mirror3") as Mirror3D
-	assert_bool(mirror9.can_change_color).is_true()
-	assert_bool(mirror3.can_change_color).is_false()
+	assert_int(hidden_cubes).is_equal(21)
+	for mirror_name: String in ["Mirror11", "Mirror13", "Mirror15"]:
+		var cycling: Mirror3D = root.get_node("Mirrors/" + mirror_name) as Mirror3D
+		assert_bool(cycling.can_change_color).is_true()
+	for mirror_name: String in ["Mirror4", "Mirror5", "Mirror6", "Mirror7", "Mirror8", "Mirror12", "Mirror14"]:
+		var fixed_mirror: Mirror3D = root.get_node("Mirrors/" + mirror_name) as Mirror3D
+		assert_bool(fixed_mirror.can_change_color).is_false()
 	root.free()
+
+
+func test_reflected_slot_resolution_stays_independent_of_the_direct_step() -> void:
+	var root := await _build_nested_mirror_scene(Pigments.Pigment.YELLOW, Pigments.Pigment.BLUE)
+	var inner_mirror: Mirror3D = root.get_node("InnerMirror")
+	var outer_mirror: Mirror3D = root.get_node("OuterMirror")
+	inner_mirror.full_resolution_distance = 3.0
+	inner_mirror.min_resolution_distance = 30.0
+	inner_mirror.resolution_steps = 8
+	inner_mirror._current_step_index = 0
+	inner_mirror._current_resolution_scale = 1.0
+	var camera: Camera3D = outer_mirror.player_cam
+	inner_mirror.update_reflected_slot_resolution(0, camera, 24.0)
+	assert_int(inner_mirror._current_step_index).is_equal(0)
+	assert_float(inner_mirror._current_resolution_scale).is_equal_approx(1.0, 1e-4)
+	assert_int(inner_mirror._reflected_slot_steps[0]).is_greater(0)
+	var far_size: Vector2i = inner_mirror._reflected_slot_sizes[0]
+	inner_mirror.update_reflected_slot_resolution(1, camera, 1.0)
+	assert_int(inner_mirror._reflected_slot_steps[1]).is_equal(0)
+	assert_int(inner_mirror._current_step_index).is_equal(0)
+	assert_that(inner_mirror._reflected_slot_sizes[1]).is_not_equal(far_size)
+	root.queue_free()
+
+
+func test_reflected_viewports_render_before_the_viewport_that_samples_them() -> void:
+	var root := await _build_nested_mirror_scene(Pigments.Pigment.BLUE, Pigments.Pigment.YELLOW)
+	var middle: Mirror3D = root.get_node("InnerMirror")
+	var outer: Mirror3D = root.get_node("OuterMirror")
+	var innermost: Mirror3D = _add_mirror(
+		root, "InnermostMirror", Pigments.Pigment.RED, Vector3(2.5, 1.5, 1.0)
+	)
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+
+	var middle_slot: int = middle.get_reflected_slot(Mirror3D.reflected_view_key([outer]))
+	var inner_slot: int = innermost.get_reflected_slot(Mirror3D.reflected_view_key([outer, middle]))
+	assert_int(middle_slot).is_greater_equal(0)
+	assert_int(inner_slot).is_greater_equal(0)
+	assert_that(middle._reflected_slot_parents[middle_slot]).is_equal(outer._mirror_viewport.get_viewport_rid())
+	assert_that(innermost._reflected_slot_parents[inner_slot]).is_equal(
+		middle._reflected_viewports[middle_slot].get_viewport_rid()
+	)
+
+	innermost.global_position = Vector3(40.0, 1.5, 1.0)
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	assert_int(innermost.get_reflected_slot(Mirror3D.reflected_view_key([outer, middle]))).is_equal(-1)
+	assert_that(innermost._reflected_slot_parents[inner_slot]).is_equal(innermost.get_viewport().get_viewport_rid())
+	root.queue_free()
+
+
+func test_editor_mode_draws_nested_mirrors_without_showing_the_reflected_quad_node() -> void:
+	MirrorManager._editor_hint_override = 1
+	var root := Node3D.new()
+	add_child(root)
+	var player: CharacterBody3D = PLAYER_SCENE.instantiate()
+	root.add_child(player)
+	player.name = "Player"
+	player.global_position = Vector3(0, 0, -2)
+	var player_cam: Camera3D = player.get_node("CamHolder/Camera3D") as Camera3D
+	player_cam.make_current()
+
+	var inner_mirror: Mirror3D = MIRROR_SCENE.instantiate()
+	inner_mirror._editor_hint_override = 1
+	inner_mirror.name = "InnerMirror"
+	inner_mirror.player = player
+	inner_mirror.player_cam = player_cam
+	inner_mirror.pigment = Pigments.Pigment.BLUE
+	inner_mirror.always_active = true
+	root.add_child(inner_mirror)
+	inner_mirror.global_position = Vector3(2.0, 1.5, -1.0)
+
+	var outer_mirror: Mirror3D = MIRROR_SCENE.instantiate()
+	outer_mirror._editor_hint_override = 1
+	outer_mirror.name = "OuterMirror"
+	outer_mirror.player = player
+	outer_mirror.player_cam = player_cam
+	outer_mirror.pigment = Pigments.Pigment.YELLOW
+	outer_mirror.always_active = true
+	root.add_child(outer_mirror)
+	outer_mirror.global_position = Vector3(1.0, 1.5, 3.0)
+	outer_mirror.rotation = Vector3(0.0, PI, 0.0)
+
+	await get_tree().physics_frame
+	MirrorManager.refresh_now()
+	var slot: int = inner_mirror.get_reflected_slot(Mirror3D.reflected_view_key([outer_mirror]))
+	assert_int(slot).is_greater_equal(0)
+	assert_bool(inner_mirror._reflected_quad.visible).is_false()
+	assert_int(inner_mirror._reflected_viewports[slot].render_target_update_mode).is_equal(SubViewport.UPDATE_ALWAYS)
+	assert_that(inner_mirror._reflected_slot_parents[slot]).is_equal(outer_mirror._mirror_viewport.get_viewport_rid())
+	root.queue_free()
 
 
 ## Aims along the reflection of the entity and reports whether that shot hits it.

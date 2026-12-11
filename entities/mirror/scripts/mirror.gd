@@ -252,6 +252,12 @@ var _reflected_pigments: Array[Pigments.Pigment] = []
 var _reflected_slot_keys: PackedStringArray = PackedStringArray()
 var _reflected_observers: PackedVector3Array = PackedVector3Array()
 var _reflected_mixes: PackedFloat32Array = PackedFloat32Array()
+## Resolution step for each reflected view, separate from the direct player-facing step.
+var _reflected_slot_steps: Array[int] = []
+## Target size for each reflected view, so one chain's distance does not resize another.
+var _reflected_slot_sizes: Array[Vector2i] = []
+## Render parent of each reflected view. Inner views render before the viewport that samples them.
+var _reflected_slot_parents: Array[RID] = []
 var _current_resolution_scale: float = -1.0
 var _current_step_index: int = -1
 var _last_camera_viewport_size: Vector2i = Vector2i.ZERO
@@ -281,6 +287,12 @@ var _reflected_cameras: Array[Camera3D] = []
 	_mirror_quad.get_active_material(0) as ShaderMaterial if _mirror_quad != null else null
 )
 var _reflected_shader_material: ShaderMaterial = null
+## True after the editor has its own in-memory glass materials. The scene file keeps the shared ones.
+var _editor_materials_ready: bool = false
+## Editor-only glass textures keyed by absolute viewport path.
+var _editor_bound_textures: Dictionary = {}
+## Overrides Engine.is_editor_hint() in headless tests (0 uses the engine, 1 forces editor, -1 forces runtime).
+var _editor_hint_override: int = 0
 
 
 func _ready() -> void:
@@ -290,46 +302,49 @@ func _ready() -> void:
 	if _reflected_quad != null:
 		_reflected_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	if not Engine.is_editor_hint():
+	if not _is_editor_preview():
 		_resolve_player_and_camera()
 		_make_runtime_resources_unique()
 	else:
 		if _reflected_quad != null:
 			_reflected_quad.visible = false
 		_ensure_unique_editor_resources()
+		_ensure_editor_reflection_materials()
 	_configure_mirror_colliders()
 	_sync_collider_size()
 	_collect_reflected_views()
 
 	if _mirror_viewport != null:
 		_mirror_viewport.use_occlusion_culling = true
-		if not Engine.is_editor_hint():
+		if not _is_editor_preview():
 			_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	for viewport: SubViewport in _reflected_viewports:
 		if viewport != null:
 			viewport.use_occlusion_culling = true
-			if not Engine.is_editor_hint():
+			if not _is_editor_preview():
 				viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
 	_apply_pigment()
 
-	if not Engine.is_editor_hint() and _mirror_viewport != null and _mirror_quad != null:
+	if _mirror_viewport != null and _mirror_quad != null:
 		MirrorManager.register_mirror(self)
 
 
 func _exit_tree() -> void:
-	if not Engine.is_editor_hint():
-		MirrorManager.unregister_mirror(self)
+	MirrorManager.unregister_mirror(self)
 
 
 func _process(delta: float) -> void:
 	if _pigment_dirty:
 		_apply_pigment()
+	MirrorManager.step_frame(delta)
 
-	if Engine.is_editor_hint():
-		_handle_mirror(delta)
-	else:
-		MirrorManager.step_frame(delta)
+
+## True in the editor, or in a headless test that forces editor mode.
+func _is_editor_preview() -> bool:
+	if _editor_hint_override != 0:
+		return _editor_hint_override > 0
+	return Engine.is_editor_hint()
 
 
 ## Returns the 3D transformation matrix that flips points and directions across a flat mirror plane.
@@ -377,7 +392,9 @@ func prepare_base_state() -> Camera3D:
 	if not is_instance_valid(active_camera):
 		return null
 
-	if not Engine.is_editor_hint():
+	if _is_editor_preview():
+		_ensure_editor_reflection_materials()
+	else:
 		# Hidden blocks stay on their own layers. The real-world camera must not draw those layers.
 		Pigments.hide_hidden_entities_from_camera(active_camera)
 		active_camera.set_cull_mask_value(DIRECT_MIRROR_LAYER, true)
@@ -431,22 +448,40 @@ func prepare_direct_frame(delta: float, active_camera: Camera3D, distance_to_gla
 		observer_pos,
 		cull_mask,
 		true,
-		_pending_direct_uv_rect
+		_pending_direct_uv_rect,
+		_target_viewport_size
 	):
 		_direct_update_allowed = false
 		return false
 	return true
 
 
-## Updates only the reflected SubViewport target size for an off-screen inner mirror seen inside an outer mirror.
+## Updates reflected view 0. Prefer update_reflected_slot_resolution so each chain keeps its own size.
 func update_reflected_resolution_for_camera(active_camera: Camera3D, distance_to_glass: float) -> void:
+	update_reflected_slot_resolution(0, active_camera, distance_to_glass)
+
+
+## Sizes one reflected view from its own unfolded distance, without changing the direct mirror's step.
+func update_reflected_slot_resolution(slot: int, active_camera: Camera3D, distance_to_glass: float) -> void:
+	if slot < 0 or slot >= MAX_REFLECTED_VIEWS:
+		return
+	_ensure_reflected_slot_arrays()
+	var target_size: Vector2i
 	if not dynamic_resolution:
 		if _resolution_dirty:
 			_apply_fixed_viewport_size()
 			_resolution_dirty = false
-		return
-	_update_resolution_scale(distance_to_glass)
-	_reflected_viewport_size = _compute_reflected_dynamic_size(_get_camera_viewport_size(active_camera))
+		target_size = _target_viewport_size
+	else:
+		var step: int = _choose_resolution_step(distance_to_glass, _reflected_slot_steps[slot])
+		_reflected_slot_steps[slot] = step
+		var refl_scale: float = (
+			clampf(reflected_resolution_scale, MIN_RESOLUTION_SCALE_LIMIT, 1.0)
+			* _resolution_scale_for_step(step)
+		)
+		target_size = _compute_aspect_matched_size(_get_camera_viewport_size(active_camera), refl_scale)
+	_reflected_slot_sizes[slot] = target_size
+	_reflected_viewport_size = target_size
 
 
 ## Updates the mirror's direct player-facing reflection camera and settings for the current frame.
@@ -466,7 +501,7 @@ func prepare_frame(delta: float) -> bool:
 		_push_reflection_mix(0.0)
 		return false
 
-	if Engine.is_editor_hint() and not always_active:
+	if _is_editor_preview() and not always_active:
 		if (observer_pos - get_mirror_origin()).dot(get_mirror_normal()) <= MIN_PLANE_DISTANCE:
 			_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 			_direct_update_allowed = false
@@ -520,14 +555,24 @@ func configure_reflected_view(
 		_reflected_mixes[slot] = 0.0
 		_push_reflected_slot_parameters()
 		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
-		if _reflected_quad != null:
-			_reflected_quad.visible = true
+		_set_reflected_quad_shown(true)
 		return
 
-	if viewport.size != _reflected_viewport_size:
-		viewport.size = _reflected_viewport_size
+	var slot_size: Vector2i = _reflected_viewport_size
+	if slot < _reflected_slot_sizes.size():
+		slot_size = _reflected_slot_sizes[slot]
+		_reflected_viewport_size = slot_size
+	if viewport.size != slot_size:
+		viewport.size = slot_size
 
-	if not _configure_mirror_camera(camera, observer_position, cull_mask_override, allow_nested_layer):
+	if not _configure_mirror_camera(
+		camera,
+		observer_position,
+		cull_mask_override,
+		allow_nested_layer,
+		FULL_UV_RECT,
+		slot_size
+	):
 		_reflected_mixes[slot] = 0.0
 		_push_reflected_slot_parameters()
 		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -535,8 +580,7 @@ func configure_reflected_view(
 
 	_reflected_mixes[slot] = compute_reflection_mix(dist_to_glass)
 	_push_reflected_slot_parameters()
-	if _reflected_quad != null:
-		_reflected_quad.visible = true
+	_set_reflected_quad_shown(true)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_has_rendered_reflected = true
 
@@ -591,6 +635,7 @@ func release_reflected_slot(slot: int) -> void:
 	_reflected_observers[slot] = UNUSED_REFLECTED_OBSERVER
 	_reflected_mixes[slot] = 0.0
 	_push_reflected_slot_parameters()
+	_restore_reflected_slot_parent(slot)
 	var viewport: SubViewport = _reflected_viewports[slot]
 	if viewport != null and is_instance_valid(viewport):
 		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -600,8 +645,7 @@ func release_reflected_slot(slot: int) -> void:
 func freeze_reflected_view(keep_quad_visible: bool) -> void:
 	for slot: int in _reflected_viewports.size():
 		release_reflected_slot(slot)
-	if _reflected_quad != null and is_instance_valid(_reflected_quad):
-		_reflected_quad.visible = keep_quad_visible and _has_rendered_reflected
+	_set_reflected_quad_shown(keep_quad_visible and _has_rendered_reflected)
 
 
 ## Enables or pauses rendering on the direct player-facing viewport and updates distance opacity blend.
@@ -736,7 +780,7 @@ func reflect_point(point: Vector3) -> Vector3:
 func _handle_mirror(delta: float) -> void:
 	if not prepare_frame(delta):
 		return
-	if Engine.is_editor_hint():
+	if _is_editor_preview():
 		if (not always_active and not _editor_in_frustum) or not _direct_update_allowed:
 			_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 			return
@@ -769,7 +813,8 @@ func _configure_mirror_camera(
 	observer_position: Vector3,
 	mask: int,
 	allow_nested_layer: bool,
-	uv_rect: Rect2 = FULL_UV_RECT
+	uv_rect: Rect2 = FULL_UV_RECT,
+	viewport_size_override: Vector2i = Vector2i.ZERO
 ) -> bool:
 	if target_camera == null or _mirror_quad == null:
 		return false
@@ -823,7 +868,7 @@ func _configure_mirror_camera(
 	# Keep-width frustum: size is the near-plane width. Height follows the viewport aspect.
 	var frustum_width: float = maxf(uv_rect.size.x * world_size.x, 1e-4) * frustum_scale
 	target_camera.set_frustum(frustum_width, frustum_offset, near, far)
-	_select_mirror_sun(target_camera, frustum_width, frustum_offset, near, far)
+	_select_mirror_sun(target_camera, frustum_width, frustum_offset, near, far, viewport_size_override)
 	return true
 
 
@@ -834,11 +879,14 @@ func _select_mirror_sun(
 	frustum_width: float,
 	frustum_offset: Vector2,
 	near: float,
-	far: float
+	far: float,
+	viewport_size_override: Vector2i = Vector2i.ZERO
 ) -> void:
 	var far_bit: int = 1 << (MIRROR_SUN_LAYER - 1)
 	var near_bit: int = 1 << (MIRROR_SUN_NEAR_LAYER - 1)
-	var texel: float = _orthogonal_shadow_texel(camera, frustum_width, frustum_offset, near, far)
+	var texel: float = _orthogonal_shadow_texel(
+		camera, frustum_width, frustum_offset, near, far, viewport_size_override
+	)
 	if texel > MirrorSun.NEAR_SHADOW_TEXEL_LIMIT:
 		camera.cull_mask = (camera.cull_mask & ~far_bit) | near_bit
 		return
@@ -850,12 +898,16 @@ func _orthogonal_shadow_texel(
 	frustum_width: float,
 	frustum_offset: Vector2,
 	near: float,
-	far: float
+	far: float,
+	viewport_size_override: Vector2i = Vector2i.ZERO
 ) -> float:
 	var aspect := 16.0 / 9.0
-	var viewport := camera.get_viewport()
-	if viewport != null and viewport.size.y > 0:
-		aspect = float(viewport.size.x) / float(viewport.size.y)
+	if viewport_size_override.y > 0:
+		aspect = float(viewport_size_override.x) / float(viewport_size_override.y)
+	else:
+		var viewport := camera.get_viewport()
+		if viewport != null and viewport.size.y > 0:
+			aspect = float(viewport.size.x) / float(viewport.size.y)
 	var proj := Projection.create_frustum_aspect(frustum_width, aspect, frustum_offset, near, far, true)
 	var full := Projection.create_perspective(proj.get_fov(), proj.get_aspect(), proj.get_z_near(), proj.get_z_far(), true)
 	var radius := _shadow_cascade_radius(full)
@@ -933,14 +985,13 @@ func _find_player_body(camera: Camera3D) -> CharacterBody3D:
 
 
 func _get_active_camera() -> Camera3D:
-	if Engine.is_editor_hint():
-		if not Engine.has_singleton(&"EditorInterface"):
-			return null
+	if _is_editor_preview() and Engine.is_editor_hint() and Engine.has_singleton(&"EditorInterface"):
 		var editor_interface: Object = Engine.get_singleton(&"EditorInterface")
-		if editor_interface == null:
-			return null
-		var editor_vp: SubViewport = editor_interface.call(&"get_editor_viewport_3d") as SubViewport
-		return editor_vp.get_camera_3d() if editor_vp != null else null
+		if editor_interface != null:
+			var editor_vp: SubViewport = editor_interface.call(&"get_editor_viewport_3d") as SubViewport
+			var editor_cam: Camera3D = editor_vp.get_camera_3d() if editor_vp != null else null
+			if editor_cam != null:
+				return editor_cam
 	if not is_instance_valid(player_cam):
 		_resolve_player_and_camera()
 	if is_instance_valid(player_cam):
@@ -1033,7 +1084,7 @@ func _collect_reflected_views() -> void:
 	for slot: int in MAX_REFLECTED_VIEWS:
 		var node_name: String = "ReflectedViewport" if slot == 0 else "ReflectedViewport%d" % (slot + 1)
 		var viewport: SubViewport = get_node_or_null(node_name) as SubViewport
-		if viewport == null and not Engine.is_editor_hint() and _reflected_viewport != null:
+		if viewport == null and not _is_editor_preview() and _reflected_viewport != null:
 			viewport = _reflected_viewport.duplicate() as SubViewport
 			viewport.name = node_name
 			add_child(viewport)
@@ -1048,6 +1099,7 @@ func _collect_reflected_views() -> void:
 	_reflected_observers.fill(UNUSED_REFLECTED_OBSERVER)
 	_reflected_mixes.resize(MAX_REFLECTED_VIEWS)
 	_reflected_mixes.fill(0.0)
+	_ensure_reflected_slot_arrays()
 
 
 ## Sends every slot's viewpoint, frame color, and distance fade mix to the reflected glass shader.
@@ -1060,6 +1112,110 @@ func _push_reflected_slot_parameters() -> void:
 	_reflected_shader_material.set_shader_parameter(&"reflected_observers", _reflected_observers)
 	_reflected_shader_material.set_shader_parameter(&"reflected_border_colors", border_colors)
 	_reflected_shader_material.set_shader_parameter(&"reflected_mixes", _reflected_mixes)
+
+
+func _ensure_reflected_slot_arrays() -> void:
+	if _reflected_slot_steps.size() == MAX_REFLECTED_VIEWS:
+		return
+	_reflected_slot_steps.resize(MAX_REFLECTED_VIEWS)
+	_reflected_slot_steps.fill(-1)
+	_reflected_slot_sizes.resize(MAX_REFLECTED_VIEWS)
+	_reflected_slot_sizes.fill(Vector2i(400, 400))
+	_reflected_slot_parents.resize(MAX_REFLECTED_VIEWS)
+	_reflected_slot_parents.fill(RID())
+
+
+## Draws this reflected view before the viewport that samples it, including the frame its size changes.
+func set_reflected_slot_parent(slot: int, parent_viewport: Viewport) -> void:
+	if slot < 0 or slot >= _reflected_viewports.size() or parent_viewport == null:
+		return
+	var slot_viewport: SubViewport = _reflected_viewports[slot]
+	if slot_viewport == null or not is_instance_valid(slot_viewport):
+		return
+	var parent_rid: RID = parent_viewport.get_viewport_rid()
+	if not parent_rid.is_valid():
+		return
+	_ensure_reflected_slot_arrays()
+	if _reflected_slot_parents[slot] == parent_rid:
+		return
+	RenderingServer.viewport_set_parent_viewport(slot_viewport.get_viewport_rid(), parent_rid)
+	_reflected_slot_parents[slot] = parent_rid
+
+
+func _restore_reflected_slot_parent(slot: int) -> void:
+	if slot < 0 or slot >= _reflected_viewports.size():
+		return
+	var slot_viewport: SubViewport = _reflected_viewports[slot]
+	var owner: Viewport = get_viewport()
+	if slot_viewport == null or owner == null:
+		return
+	_ensure_reflected_slot_arrays()
+	var owner_rid: RID = owner.get_viewport_rid()
+	if not owner_rid.is_valid() or _reflected_slot_parents[slot] == owner_rid:
+		_reflected_slot_parents[slot] = owner_rid
+		return
+	RenderingServer.viewport_set_parent_viewport(slot_viewport.get_viewport_rid(), owner_rid)
+	_reflected_slot_parents[slot] = owner_rid
+
+
+## Shows or hides the nested glass without writing ReflectedQuad.visible, which would dirty the scene.
+func _set_reflected_quad_shown(shown: bool) -> void:
+	if _reflected_quad == null or not is_instance_valid(_reflected_quad):
+		return
+	if _is_editor_preview():
+		var instance_rid: RID = _reflected_quad.get_instance()
+		if instance_rid.is_valid():
+			# A hidden node never sends its transform to the renderer, so the glass would sit at the world origin.
+			if shown:
+				RenderingServer.instance_set_transform(instance_rid, _reflected_quad.global_transform)
+			RenderingServer.instance_set_visible(instance_rid, shown)
+		return
+	_reflected_quad.visible = shown
+
+
+## Gives an edited level its own glass materials in memory. The saved scene keeps the shared ones.
+func _ensure_editor_reflection_materials() -> void:
+	if _editor_materials_ready or not _is_editor_preview() or not is_inside_tree():
+		return
+	if _mirror_quad == null:
+		return
+	var edited_root: Node = get_tree().edited_scene_root
+	if edited_root == self:
+		return
+	if edited_root == null and _editor_hint_override <= 0:
+		return
+	if _shader_material == null:
+		var active_material: Material = _mirror_quad.get_active_material(0)
+		if active_material is ShaderMaterial:
+			_shader_material = active_material as ShaderMaterial
+	if _shader_material == null:
+		return
+	var quad_rid: RID = _mirror_quad.get_instance()
+	if not quad_rid.is_valid():
+		return
+	if _mirror_quad.get_surface_override_material(0) != _shader_material:
+		# The scene texture path is "Viewport", relative to this mirror. Reusing it from the
+		# level makes Godot look for a node named Viewport on the level and print an error.
+		_shader_material = _shader_material.duplicate(false) as ShaderMaterial
+		var direct_tex: ViewportTexture = _texture_bound_to_viewport(_mirror_viewport, null)
+		if direct_tex != null:
+			_shader_material.set_shader_parameter(&"mirror_texture_linear", direct_tex)
+		RenderingServer.instance_set_surface_override_material(quad_rid, 0, _shader_material.get_rid())
+	if _reflected_quad != null:
+		var reflected_rid: RID = _reflected_quad.get_instance()
+		if not reflected_rid.is_valid():
+			return
+		_reflected_shader_material = _shader_material.duplicate(false) as ShaderMaterial
+		if _reflected_shader_material != null:
+			var reflected_tex: ViewportTexture = _texture_bound_to_viewport(_reflected_viewport, null)
+			if reflected_tex != null:
+				_reflected_shader_material.set_shader_parameter(&"mirror_texture_linear", reflected_tex)
+			RenderingServer.instance_set_surface_override_material(
+				reflected_rid,
+				0,
+				_reflected_shader_material.get_rid()
+			)
+	_editor_materials_ready = true
 
 
 func _validate_property(property: Dictionary) -> void:
@@ -1138,7 +1294,7 @@ func _invalidate_resolution_state() -> void:
 
 
 func _push_reflection_mix(mix_value: float) -> void:
-	if _shader_material == null or Engine.is_editor_hint():
+	if _shader_material == null or _is_editor_preview():
 		return
 	var clamped: float = clampf(mix_value, 0.0, 1.0)
 	if is_equal_approx(_applied_reflection_mix, clamped):
@@ -1150,7 +1306,7 @@ func _push_reflection_mix(mix_value: float) -> void:
 func _push_direct_uv_rect(rect: Rect2) -> void:
 	if _shader_material == null:
 		return
-	if Engine.is_editor_hint():
+	if _is_editor_preview():
 		return
 	var target_rect: Rect2 = rect if dynamic_resolution else FULL_UV_RECT
 	if (
@@ -1225,40 +1381,52 @@ func _update_resolution_scale(distance_from_surface: float) -> float:
 			_time_update_dirty = true
 		return 1.0
 
-	var max_scale: float = clampf(maxf(max_resolution_scale, min_resolution_scale), MIN_RESOLUTION_SCALE_LIMIT, 4.0)
-	var min_scale: float = clampf(minf(min_resolution_scale, max_resolution_scale), MIN_RESOLUTION_SCALE_LIMIT, max_scale)
-	var near_dist: float = maxf(full_resolution_distance, 0.0)
-	var far_dist: float = maxf(min_resolution_distance, near_dist)
-	var steps: int = maxi(resolution_steps, 1)
-
-	var target_scale: float = max_scale
-	if steps <= 1 or is_equal_approx(far_dist, near_dist) or is_equal_approx(max_scale, min_scale):
-		target_scale = max_scale if distance_from_surface <= near_dist else min_scale
-		_current_step_index = 0 if is_equal_approx(target_scale, max_scale) else steps - 1
-	else:
-		var span: float = far_dist - near_dist
-		var raw_t: float = clampf((distance_from_surface - near_dist) / span, 0.0, 1.0)
-		var step_count_minus_one: int = steps - 1
-		var continuous_step: float = raw_t * float(step_count_minus_one)
-		var chosen_step: int
-		if _current_step_index < 0 or _current_step_index > step_count_minus_one:
-			chosen_step = clampi(roundi(continuous_step), 0, step_count_minus_one)
-		else:
-			chosen_step = _current_step_index
-			# Require crossing 0.65 of a step (0.15 hysteresis deadband around the 0.5 midpoint)
-			# before jumping to a neighbor step.
-			if continuous_step > float(_current_step_index) + 0.65:
-				chosen_step = clampi(roundi(continuous_step), _current_step_index + 1, step_count_minus_one)
-			elif continuous_step < float(_current_step_index) - 0.65:
-				chosen_step = clampi(roundi(continuous_step), 0, _current_step_index - 1)
-		_current_step_index = chosen_step
-		var quantized_t: float = float(chosen_step) / float(step_count_minus_one)
-		target_scale = lerpf(max_scale, min_scale, quantized_t)
-
+	var chosen_step: int = _choose_resolution_step(distance_from_surface, _current_step_index)
+	_current_step_index = chosen_step
+	var target_scale: float = _resolution_scale_for_step(chosen_step)
 	if not is_equal_approx(target_scale, _current_resolution_scale):
 		_current_resolution_scale = target_scale
 		_time_update_dirty = true
 	return _current_resolution_scale
+
+
+## Picks a resolution step for one distance, keeping the previous step until the hysteresis band is crossed.
+func _choose_resolution_step(distance_from_surface: float, current_step: int) -> int:
+	var limits: Vector2 = _resolution_scale_limits()
+	var near_dist: float = maxf(full_resolution_distance, 0.0)
+	var far_dist: float = maxf(min_resolution_distance, near_dist)
+	var steps: int = maxi(resolution_steps, 1)
+	var step_count_minus_one: int = steps - 1
+	if steps <= 1 or is_equal_approx(far_dist, near_dist) or is_equal_approx(limits.x, limits.y):
+		return 0 if distance_from_surface <= near_dist else step_count_minus_one
+	var raw_t: float = clampf((distance_from_surface - near_dist) / (far_dist - near_dist), 0.0, 1.0)
+	var continuous_step: float = raw_t * float(step_count_minus_one)
+	if current_step < 0 or current_step > step_count_minus_one:
+		return clampi(roundi(continuous_step), 0, step_count_minus_one)
+	# Require crossing 0.65 of a step (0.15 hysteresis deadband around the 0.5 midpoint)
+	# before jumping to a neighbor step.
+	if continuous_step > float(current_step) + 0.65:
+		return clampi(roundi(continuous_step), current_step + 1, step_count_minus_one)
+	if continuous_step < float(current_step) - 0.65:
+		return clampi(roundi(continuous_step), 0, current_step - 1)
+	return current_step
+
+
+## Scale for a quantized step. Step 0 is the close-up scale and the last step is the far scale.
+func _resolution_scale_for_step(step: int) -> float:
+	var limits: Vector2 = _resolution_scale_limits()
+	var steps: int = maxi(resolution_steps, 1)
+	if steps <= 1:
+		return limits.y
+	var quantized_t: float = float(clampi(step, 0, steps - 1)) / float(steps - 1)
+	return lerpf(limits.y, limits.x, quantized_t)
+
+
+## x is the far scale, y is the close-up scale.
+func _resolution_scale_limits() -> Vector2:
+	var max_scale: float = clampf(maxf(max_resolution_scale, min_resolution_scale), MIN_RESOLUTION_SCALE_LIMIT, 4.0)
+	var min_scale: float = clampf(minf(min_resolution_scale, max_resolution_scale), MIN_RESOLUTION_SCALE_LIMIT, max_scale)
+	return Vector2(min_scale, max_scale)
 
 
 ## Updates distance scale, target/reflected SubViewport sizes, and direct frustum crop UV rect in order.
@@ -1281,7 +1449,7 @@ func _update_direct_resolution_and_crop(
 	_last_camera_viewport_size = cam_vp_size
 	var force_recompute: bool = vp_changed or _resolution_dirty or scale_changed
 
-	if Engine.is_editor_hint():
+	if _is_editor_preview():
 		_pending_direct_uv_rect = FULL_UV_RECT
 		var editor_clip: Dictionary = _compute_raw_visible_uv_and_footprint(
 			active_camera,
@@ -1875,22 +2043,45 @@ func _apply_mirror_config() -> void:
 		_mirror_viewport.size = _target_viewport_size
 
 	if _mirror_viewport != null:
-		var direct_tex: ViewportTexture = _mirror_viewport.get_texture()
+		var direct_tex: ViewportTexture = _texture_bound_to_viewport(_mirror_viewport, _shader_material)
 		_apply_shader_parameters(_shader_material, direct_tex)
 		if not dynamic_resolution:
 			_push_direct_uv_rect(FULL_UV_RECT)
 
 	if _reflected_viewport != null and _reflected_shader_material != null:
-		var reflected_tex: ViewportTexture = _reflected_viewport.get_texture()
+		var reflected_tex: ViewportTexture = _texture_bound_to_viewport(_reflected_viewport, _reflected_shader_material)
 		_apply_shader_parameters(_reflected_shader_material, reflected_tex)
 		_reflected_shader_material.set_shader_parameter(&"use_reflected_views", true)
 		var slot_textures: Array[Texture2D] = []
 		for viewport: SubViewport in _reflected_viewports:
-			slot_textures.append(viewport.get_texture() if viewport != null else null)
+			slot_textures.append(_texture_bound_to_viewport(viewport, null) if viewport != null else null)
 		_reflected_shader_material.set_shader_parameter(&"reflected_textures", slot_textures)
 		_push_reflected_slot_parameters()
 		_reflected_shader_material.set_shader_parameter(&"border_thickness", REFLECTED_BORDER_THICKNESS)
 		_reflected_shader_material.set_shader_parameter(&"smoothness", 0.35)
+
+
+## Editor glass must keep a ViewportTexture whose viewport_path points at the SubViewport.
+## SubViewport.get_texture() has an empty path, and that empty texture draws the error checkerboard.
+func _texture_bound_to_viewport(viewport: SubViewport, material: ShaderMaterial) -> ViewportTexture:
+	if viewport == null:
+		return null
+	if not _is_editor_preview():
+		return viewport.get_texture()
+	var wanted := str(viewport.get_path())
+	if material != null and wanted != "":
+		var current: Variant = material.get_shader_parameter(&"mirror_texture_linear")
+		var current_tex := current as ViewportTexture
+		if current_tex != null and str(current_tex.viewport_path) == wanted:
+			return current_tex
+	var cached: Variant = _editor_bound_textures.get(wanted)
+	if cached is ViewportTexture and str((cached as ViewportTexture).viewport_path) == wanted:
+		return cached as ViewportTexture
+	var tex := ViewportTexture.new()
+	tex.viewport_path = viewport.get_path()
+	if wanted != "":
+		_editor_bound_textures[wanted] = tex
+	return tex
 
 
 func _apply_shader_parameters(material: ShaderMaterial, viewport_texture: ViewportTexture) -> void:
@@ -1929,7 +2120,7 @@ func _configure_mirror_colliders() -> void:
 	for body: CollisionObject3D in extra_bodies:
 		body.collision_layer = 0
 		body.collision_mask = 0
-		if not Engine.is_editor_hint():
+		if not _is_editor_preview():
 			var parent := body.get_parent()
 			if parent != null:
 				parent.remove_child(body)

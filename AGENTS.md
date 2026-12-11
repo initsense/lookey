@@ -1,6 +1,6 @@
 # Lookey
 
-First-person puzzle game about mirrors. Godot 4.7, Forward Plus, GDScript only.
+First-person puzzle game about mirrors. Godot 4.8, Forward Plus, GDScript only.
 
 Everything in the repository is written in English: docs, rules, scripts, comments, commit messages, and node names.
 
@@ -35,7 +35,7 @@ A script used by one scene stays with that scene. A script used by more than one
 
 ## GDScript
 
-Follow the [Godot GDScript style guide](https://docs.godotengine.org/en/4.7/tutorials/scripting/gdscript/gdscript_styleguide.html). Files and folders are `snake_case`. Nodes and `class_name` are PascalCase. Functions, variables, and signals are `snake_case`. Signals are past tense (`door_opened`). Constants and enum members are `CONSTANT_CASE`. Use static types. Engine patterns beyond that live in the `godot-master` skill at `.agents/skills/godot-master`.
+Follow the [Godot GDScript style guide](https://docs.godotengine.org/en/stable/tutorials/scripting/gdscript/gdscript_styleguide.html). Files and folders are `snake_case`. Nodes and `class_name` are PascalCase. Functions, variables, and signals are `snake_case`. Signals are past tense (`door_opened`). Constants and enum members are `CONSTANT_CASE`. Use static types. Engine patterns beyond that live in the `godot-master` skill at `.agents/skills/godot-master`.
 
 ## Branches
 
@@ -43,7 +43,7 @@ Follow the [Godot GDScript style guide](https://docs.godotengine.org/en/4.7/tuto
 
 ## Tests
 
-Suites live in `tests/` and extend `GdUnitTestSuite`. They need a Godot 4.7 executable; gdUnit4 7.x targets Godot 4.7+.
+Suites live in `tests/` and extend `GdUnitTestSuite`. They need a Godot 4.8 executable; gdUnit4 7.x targets Godot 4.7+.
 
 On a fresh clone, import the project once so gdUnit4's classes are registered:
 

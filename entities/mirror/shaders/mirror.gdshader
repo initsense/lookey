@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Joyless, Norodix — MIT License (see entities/mirror/LICENSE.md)
 shader_type spatial;
 
-render_mode unshaded, cull_disabled, blend_mix, depth_draw_opaque;
+render_mode unshaded, cull_disabled, depth_draw_opaque;
 
 uniform vec4 color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform vec4 inactive_color : source_color = vec4(0.55, 0.6, 0.59, 1.0);
@@ -117,8 +117,6 @@ void fragment() {
 
     // --- Combine mirror + border ---
     vec3 final_rgb = mix(glass_color.rgb, frame_color.rgb, border_alpha);
-    float final_alpha = mix(glass_color.a, frame_color.a, border_alpha);
 
     ALBEDO = final_rgb;
-    ALPHA  = final_alpha;
 }
